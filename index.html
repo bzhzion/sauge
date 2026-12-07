@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Sauge</title>
+    <link rel="stylesheet" href="/src/styles.css" />
+  </head>
+  <body>
+    <header class="bandeau">
+      <h1>Sauge</h1>
+      <p class="sous-titre">Organiseur de santé familiale, sur cet ordinateur seulement</p>
+    </header>
+
+    <main>
+      <p class="avertissement" role="note">
+        Sauge range, résume et explique. Sauge ne pose aucun diagnostic et ne remplace pas un
+        médecin. En cas d'urgence, appelez le 15 ou le 112.
+      </p>
+
+      <!-- Étape 1 : conditions du modèle -->
+      <section id="etape-conditions" hidden aria-labelledby="titre-conditions">
+        <h2 id="titre-conditions">Conditions du modèle MedGemma</h2>
+        <p>
+          Sauge utilise MedGemma 2, un modèle de Google. Pour le télécharger, vous devez accepter
+          ses conditions d'utilisation, les
+          <a href="https://developers.google.com/health-ai-developer-foundations/terms" target="_blank" rel="noopener">conditions Health AI Developer Foundations</a>
+          et leur
+          <a href="https://developers.google.com/health-ai-developer-foundations/prohibited-use-policy" target="_blank" rel="noopener">politique d'usages interdits</a>.
+        </p>
+        <p>Elles interdisent notamment :</p>
+        <ul>
+          <li>d'utiliser le modèle pour exercer la médecine ou une autre profession réglementée ;</li>
+          <li>de présenter ses réponses comme celles d'un professionnel de santé ;</li>
+          <li>de prendre une décision automatique qui touche la santé ou le bien-être d'une personne ;</li>
+          <li>de suivre une personne sans son consentement.</li>
+        </ul>
+        <p>Vous restez seul responsable de l'usage que vous faites des réponses.</p>
+        <label class="case">
+          <input type="checkbox" id="case-conditions" />
+          J'ai lu ces conditions et je les accepte.
+        </label>
+        <button id="accepter" type="button" disabled>Continuer</button>
+      </section>
+
+      <!-- Étape 2 : téléchargement -->
+      <section id="etape-telechargement" hidden aria-labelledby="titre-telechargement">
+        <h2 id="titre-telechargement">Télécharger le modèle</h2>
+        <p>Environ 6 Go, une seule fois. Ensuite, Sauge fonctionne sans Internet.</p>
+        <ul id="fichiers" class="fichiers"></ul>
+        <div class="actions">
+          <button id="telecharger" type="button">Télécharger</button>
+          <button id="interrompre" type="button" class="secondaire" hidden>Interrompre</button>
+        </div>
+      </section>
+
+      <!-- Étape 3 : questions -->
+      <section id="etape-questions" hidden aria-labelledby="titre-questions">
+        <h2 id="titre-questions">Poser une question</h2>
+        <div id="fil" class="fil" aria-live="polite"></div>
+        <form id="formulaire" class="formulaire">
+          <label for="question">Votre question</label>
+          <textarea id="question" rows="3" required
+            placeholder="Par exemple : que veut dire HbA1c sur mon analyse ?"></textarea>
+          <button id="envoyer" type="submit">Envoyer</button>
+        </form>
+      </section>
+
+      <p id="message" class="message" role="status"></p>
+    </main>
+
+    <footer class="pied"><span id="version"></span></footer>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,28 @@
+# Rust
+/src-tauri/target
+# Schemas de permissions regeneres a chaque compilation par tauri-build
+/src-tauri/gen/schemas
+**/*.rs.bk
+*.pdb
+
+# Frontend
+/node_modules
+/dist
+*.local
+
+# Modeles : jamais versionnes, telecharges chez l'utilisateur (conditions HAI-DEF)
+*.gguf
+
+# Moteur embarque, produit par scripts/preparer-moteur.py. Des binaires d'un tiers versionnes
+# ici se perimeraient en silence ; le script fait autorite, avec son empreinte attendue.
+src-tauri/moteur/
+.scratch/
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.pyc

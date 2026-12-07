@@ -1,0 +1,74 @@
+/* Palette provisoire, en attendant l'identité visuelle (3 propositions puis affinage).
+   Couples mesurés : voir scripts/verifier-contrastes.py (WCAG 2.2 AA). */
+:root {
+  --fond: #f5f7f2;
+  --surface: #ffffff;
+  --encre: #1e2a21;
+  --encre-douce: #46544a;
+  --sauge: #4f6f54;
+  --sauge-claire: #e3ebe0;
+  --alerte: #8a1c1c;
+  --alerte-fond: #fbeaea;
+  --bord: #6f7d72;
+  font-family: system-ui, 'Segoe UI', Ubuntu, sans-serif;
+  font-size: 16px;
+  line-height: 1.5;
+  color: var(--encre);
+  background: var(--fond);
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; min-height: 100vh; display: flex; flex-direction: column; }
+
+.bandeau { padding: 1.25rem 1.5rem 0.75rem; border-bottom: 1px solid var(--bord); }
+.bandeau h1 { margin: 0; font-size: 1.6rem; color: var(--sauge); }
+.sous-titre { margin: 0.25rem 0 0; color: var(--encre-douce); }
+
+main { flex: 1; width: 100%; max-width: 48rem; margin: 0 auto; padding: 1.5rem; }
+h2 { font-size: 1.25rem; margin: 1.5rem 0 0.75rem; }
+h2:focus { outline: none; }
+
+.avertissement {
+  margin: 0; padding: 0.75rem 1rem;
+  background: var(--sauge-claire); border-left: 4px solid var(--sauge); border-radius: 4px;
+}
+
+a { color: var(--sauge); text-underline-offset: 2px; }
+
+button {
+  font: inherit; padding: 0.6rem 1.2rem; min-height: 44px;
+  border: 2px solid var(--sauge); border-radius: 6px;
+  background: var(--sauge); color: #ffffff; cursor: pointer;
+}
+button.secondaire { background: var(--surface); color: var(--sauge); }
+button:disabled { opacity: 0.55; cursor: not-allowed; }
+button:focus-visible, a:focus-visible, textarea:focus-visible, input:focus-visible {
+  outline: 3px solid var(--encre); outline-offset: 2px;
+}
+
+.case { display: flex; gap: 0.5rem; align-items: center; margin: 1rem 0; }
+.case input { width: 1.25rem; height: 1.25rem; }
+
+.fichiers { list-style: none; padding: 0; display: grid; gap: 0.75rem; }
+.fichiers li { display: grid; grid-template-columns: 1fr; gap: 0.25rem; }
+.fichiers progress { width: 100%; height: 0.75rem; accent-color: var(--sauge); }
+.actions { display: flex; gap: 0.75rem; }
+
+.fil { display: grid; gap: 0.75rem; margin-bottom: 1rem; }
+.bulle { padding: 0.75rem 1rem; border-radius: 8px; background: var(--surface); border: 1px solid var(--bord); }
+.bulle p { margin: 0.25rem 0 0; white-space: pre-wrap; }
+.bulle-vous { background: var(--sauge-claire); }
+.bulle-urgence { background: var(--alerte-fond); border: 2px solid var(--alerte); color: var(--alerte); }
+
+.formulaire { display: grid; gap: 0.5rem; }
+textarea {
+  font: inherit; padding: 0.6rem; border: 1px solid var(--bord); border-radius: 6px;
+  background: var(--surface); color: var(--encre); resize: vertical;
+}
+
+.message { min-height: 1.5rem; color: var(--encre-douce); }
+.pied { padding: 0.75rem 1.5rem; color: var(--encre-douce); font-size: 0.875rem; }
+
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; animation: none !important; }
+}

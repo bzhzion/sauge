@@ -1,0 +1,60 @@
+# Chaine de verification, posee AVANT toute fonctionnalite (lecon d'Oyant : brancher clippy en
+# erreurs sur un projet vide coute zero, sur des milliers de lignes ecrites coute une semaine).
+#
+# ⚠️ Depot PRIVE pour l'instant : chaque minute de runner GitHub est facturee, Windows au
+# double. D'ou Linux seul ici ; Windows se verifie sur le poste de dev (`office`) jusqu'au
+# passage en public, ou la matrice d'Oyant (Linux, Windows) sera reprise telle quelle.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+
+jobs:
+  linux:
+    name: linux
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Dependances systeme de Tauri
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Interface
+        run: |
+          npm ci
+          npm run build
+
+      - name: Contrastes (WCAG 2.2 AA)
+        run: python3 scripts/verifier-contrastes.py
+
+      - name: Moteur embarque
+        run: python3 scripts/preparer-moteur.py linux
+
+      - name: Rust
+        working-directory: src-tauri
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets
+          cargo test
