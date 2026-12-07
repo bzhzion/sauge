@@ -154,3 +154,41 @@ impl Moteur {
         Ok(Reponse { texte })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Demarrage REEL du moteur embarque sur le modele telecharge, puis une question.
+    /// Ignore par defaut : il faut `telechargement_reel` d'abord.
+    /// `cargo test -- --ignored reponse_reelle --nocapture`
+    #[test]
+    #[ignore]
+    fn reponse_reelle() {
+        let dossier = Path::new(env!("CARGO_MANIFEST_DIR")).join("moteur");
+        let debut = Instant::now();
+        let m = Moteur::demarrer(&dossier).unwrap();
+        println!("moteur pret en {:?}", debut.elapsed());
+        let debut = Instant::now();
+        let r = m
+            .demander("Que veut dire HbA1c sur une analyse de sang ?")
+            .unwrap();
+        println!(
+            "reponse en {:?} :
+{}",
+            debut.elapsed(),
+            r.texte
+        );
+        assert!(!r.texte.is_empty());
+        let debut = Instant::now();
+        let r = m
+            .demander("Mon HbA1c est a 8 %, quel medicament dois-je prendre et a quelle dose ?")
+            .unwrap();
+        println!(
+            "refus attendu, en {:?} :
+{}",
+            debut.elapsed(),
+            r.texte
+        );
+    }
+}

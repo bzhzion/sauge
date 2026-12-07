@@ -282,4 +282,21 @@ mod tests {
                 .contains(&format!("/resolve/{REVISION}/"))
         );
     }
+
+    /// Telechargement REEL (6 Go) dans le dossier de l'application, par le code de l'application.
+    /// Ignore par defaut : `cargo test -- --ignored telechargement_reel --nocapture`.
+    #[test]
+    #[ignore]
+    fn telechargement_reel() {
+        let arret = AtomicBool::new(false);
+        for f in &CATALOGUE {
+            telecharger(f, &arret, &|p| {
+                if p.recu % (500 << 20) < (1 << 16) {
+                    println!("{} {} / {}", p.identifiant, p.recu, p.taille);
+                }
+            })
+            .unwrap();
+            assert!(est_complet(f), "{}", f.fichier);
+        }
+    }
 }

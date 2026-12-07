@@ -15,4 +15,6 @@ versions par tags `vX.Y.Z`.
   `127.0.0.1` avec une clé tirée à chaque démarrage.
 - Repère des mots d'urgence avant toute question au modèle : renvoi vers le 15, le 112 et le 3114.
 - Premier écran de questions, avec consigne « organiseur, jamais diagnostic ».
+- Tests réels, ignorés par défaut : téléchargement complet du modèle (`telechargement_reel`) et
+  démarrage du moteur avec deux questions (`reponse_reelle`).
 - Contrôle des contrastes WCAG 2.2 AA (`scripts/verifier-contrastes.py`) et CI Linux.
