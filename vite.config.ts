@@ -5,6 +5,8 @@ import { defineConfig } from 'vite';
 // 5184 et non 5183 : Oyant desktop occupe deja 5183 sur les memes postes.
 export default defineConfig({
   clearScreen: false,
-  server: { port: 5184, strictPort: true },
+  // Vite ne surveille pas src-tauri : sous Windows, il y bute sur des executables verrouilles
+  // par la compilation (EBUSY) et tue `tauri dev`. Cargo surveille deja ce dossier.
+  server: { port: 5184, strictPort: true, watch: { ignored: ['**/src-tauri/**'] } },
   build: { target: 'es2022', emptyOutDir: true },
 });

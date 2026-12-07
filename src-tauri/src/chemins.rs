@@ -15,6 +15,12 @@ const IDENTIFIANT: &str = "org.breizhzion.sauge.desktop";
 
 /// Donnees volumineuses et locales : modeles, et plus tard les dossiers du foyer.
 pub fn base() -> Result<PathBuf, String> {
+    // Pour les tests : un dossier jetable au lieu des vraies donnees du foyer.
+    if let Ok(d) = std::env::var("SAUGE_DONNEES") {
+        if !d.is_empty() {
+            return Ok(PathBuf::from(d));
+        }
+    }
     #[cfg(target_os = "windows")]
     {
         let local = std::env::var("LOCALAPPDATA")

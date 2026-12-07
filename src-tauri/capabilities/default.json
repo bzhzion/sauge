@@ -3,5 +3,12 @@
   "identifier": "default",
   "description": "Ce que l'interface a le droit de demander au coeur. Volontairement minimal : chaque permission ajoutee elargit ce qu'un script injecte dans la fenetre pourrait faire.",
   "windows": ["main"],
-  "permissions": ["core:default", "opener:default"]
+  "permissions": [
+    "core:default",
+    "opener:default",
+    "dialog:allow-open",
+    "dialog:allow-save",
+    "dialog:allow-ask",
+    "dialog:allow-message"
+  ]
 }

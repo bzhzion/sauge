@@ -1,4 +1,9 @@
-"""Prepare src-tauri/moteur/ : le llama-server (version processeur) embarque par l'installateur.
+"""Prepare src-tauri/moteur/ : le llama-server embarque par l'installateur.
+
+Version VULKAN de ggml-org, qui contient AUSSI tous les moteurs processeur (`ggml-cpu-*`) :
+llama.cpp charge ses moteurs a la demande, donc une machine sans carte graphique compatible
+retombe sur le processeur, et une seule archive sert partout. Mesure du 2026-12-07 sur une GTX
+1060 6 Go : 3 s par reponse au lieu de 135 s sur le processeur (voir docs/sauge.md d'admin).
 
 Meme recette qu'Oyant (scripts/preparer-moteur-embarque.py) : une version de llama.cpp
 EPINGLEE, son empreinte attendue ecrite ici, et rien de versionne dans le depot.
@@ -28,12 +33,12 @@ BASE = f"https://github.com/ggml-org/llama.cpp/releases/download/{VERSION}/"
 
 ARCHIVES = {
     "windows": (
-        f"llama-{VERSION}-bin-win-cpu-x64.zip",
-        "cda6bd83045242f4d1490bc7ff7bf44720db61e71175d23a67c7a86cc5d57886",
+        f"llama-{VERSION}-bin-win-vulkan-x64.zip",
+        "d5a066fc096a97da4e26a37050bdcdaa18404f596dc59d147a771db0be13fc87",
     ),
     "linux": (
-        f"llama-{VERSION}-bin-ubuntu-x64.tar.gz",
-        "97afa2b9ca26cbec258f5dccd9f1dc05a0d3ec2b498fef13df67a8ab12a16831",
+        f"llama-{VERSION}-bin-ubuntu-vulkan-x64.tar.gz",
+        "4345cc6eb7cfb0876c3270a38610a909e25d4ad70f1f1080a384516212a0d182",
     ),
 }
 
@@ -54,7 +59,7 @@ def main() -> int:
         print(f"Plateforme inconnue : {cible} (attendu : {', '.join(ARCHIVES)})")
         return 1
     nom, attendue = ARCHIVES[cible]
-    marque = f"{VERSION} {cible}"
+    marque = f"{VERSION} {cible} vulkan"
     if TEMOIN.is_file() and TEMOIN.read_text(encoding="utf-8").strip() == marque:
         print(f"Moteur deja pret ({marque}).")
         return 0

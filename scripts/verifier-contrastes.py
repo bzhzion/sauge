@@ -24,6 +24,19 @@ COUPLES = [
     ("alerte", "alerte-fond", 4.5, "bulle d'urgence"),
     ("bord", "surface", 3.0, "bord du champ de saisie"),
     ("bord", "fond", 3.0, "bord sur le fond"),
+    ("encre", "fond", 4.5, "lien de navigation"),
+    ("encre", "sauge-claire", 4.5, "lien de navigation actif ou survole"),
+    ("encre-douce", "surface", 4.5, "meta, aide et lecture dans une carte"),
+    ("encre-douce", "sauge-claire", 4.5, "titre de navigation sur fond survole"),
+    ("sauge", "surface", 4.5, "lien-bouton dans une carte"),
+    ("alerte", "surface", 4.5, "bouton Supprimer"),
+    ("alerte", "fond", 3.0, "bord du bouton Supprimer"),
+    ("vigilance", "vigilance-fond", 4.5, "avertissement doux, rappel en retard"),
+    ("#ffffff", "sauge", 4.5, "onglet actif"),
+    ("encre", "surface", 4.5, "onglet inactif"),
+    ("encre", "bande", 4.5, "etiquette de point sur la bande de reference"),
+    ("sauge", "bande", 3.0, "trait de courbe sur la bande"),
+    ("sauge", "surface", 3.0, "trait de courbe hors bande"),
 ]
 
 

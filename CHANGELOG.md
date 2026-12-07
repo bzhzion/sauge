@@ -18,3 +18,35 @@ versions par tags `vX.Y.Z`.
 - Tests réels, ignorés par défaut : téléchargement complet du modèle (`telechargement_reel`) et
   démarrage du moteur avec deux questions (`reponse_reelle`).
 - Contrôle des contrastes WCAG 2.2 AA (`scripts/verifier-contrastes.py`) et CI Linux.
+- Base du foyer (SQLite locale) : un dossier par personne, avec consentement obligatoire
+  (la personne elle-même, ou son représentant légal).
+- Documents : import de PDF et de photos (type vérifié par signature), copie dans le dossier de
+  Sauge, aperçu, ouverture, suppression.
+- Lecture d'une analyse par le modèle : il recopie le texte imprimé, le code découpe dates,
+  nombres et références ; rien n'est enregistré sans relecture à côté du document.
+- Courbes par analyse, avec la plage de référence imprimée par le laboratoire et un tableau
+  équivalent pour les lecteurs d'écran.
+- Résumé simple d'un compte rendu, en flux, enregistré avec le document.
+- Journal de symptômes, rappels (rendez-vous, renouvellement d'ordonnance, vaccin) et accueil
+  des rappels des 30 prochains jours.
+- Fiche de consultation imprimable : identité, dernières analyses, journal des 90 jours et
+  questions ; aide à formuler les questions, que l'utilisateur coche avant de les garder.
+- Questions libres en flux, avec le repère d'urgence avant le modèle, et ajout d'une question
+  à la fiche d'une personne.
+- Sauvegarde chiffrée de tout le foyer (age, phrase d'au moins 12 caractères), vérifiée par
+  relecture avant d'être déclarée faite, et restauration qui garde l'état précédent à côté.
+
+### Modifié
+
+- Moteur en version Vulkan (carte graphique, repli automatique sur le processeur), sans
+  raisonnement caché, avec une requête de préchauffage au démarrage.
+- Interface : barre latérale du foyer et onglets par personne (motif ARIA « tabs »).
+
+### Corrigé
+
+- Une valeur d'analyse n'est jamais convertie d'unité : la valeur, l'unité et les références
+  restent celles du laboratoire (5,8 mmol/L s'affichait « 1,045 g/L »).
+- `tauri dev` ne trouvait pas le moteur : avec la disposition récente de Cargo, les ressources
+  sont recopiées un niveau trop bas. En développement, le dossier source sert de repli.
+- Vite ne surveille plus `src-tauri`, où il butait sur des exécutables verrouillés (EBUSY).
+- Plugins npm `opener` et `dialog` alignés sur les versions des crates.

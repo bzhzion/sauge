@@ -3,33 +3,44 @@
 //!
 //! ⛔ **Le moteur n'ecoute que sur 127.0.0.1**, sur un port tire au hasard, avec une cle tiree
 //! a chaque lancement : un autre programme de la machine ne peut pas l'interroger, et rien ne
-//! sort sur le reseau. L'app mobile passera par Sauge, jamais par le moteur.
+//! sort sur le reseau.
+//!
+//! Reglages mesures le 2026-12-07 sur une GTX 1060 6 Go (3 s par reponse au lieu de 135 s) :
+//! - `--parallel 1` : un seul utilisateur, donc un seul contexte en memoire graphique ;
+//! - `--reasoning off` : sans lui, MedGemma 2 « reflechit » en anglais avant de repondre et
+//!   brule la plupart du temps de calcul ;
+//! - pas de `-ngl` : llama.cpp ajuste lui-meme ce qui tient en memoire graphique (`--fit`), un
+//!   chiffre impose ferait planter un PC qui en a moins ;
+//! - un prechauffage : la toute premiere question compile les calculs de la carte (10 s).
 
 use serde::Serialize;
-use serde_json::json;
+use serde_json::{Value, json};
+use std::fs::File;
+use std::io::{BufRead, BufReader};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use crate::modeles;
+use crate::{chemins, modeles};
 
-/// Contexte demande au moteur. 8192 tient sur un PC de 16 Go avec le modele E4B.
 const CONTEXTE: u32 = 8192;
 
 /// Consigne de cadrage. ⛔ Sauge est un organiseur, jamais un outil de diagnostic : c'est une
 /// obligation reglementaire (MDR) ET contractuelle (conditions HAI-DEF).
-const CONSIGNE: &str = "Tu es Sauge, un organiseur de santé familiale. Tu aides à ranger, \
+pub const CONSIGNE: &str = "Tu es Sauge, un organiseur de santé familiale. Tu aides à ranger, \
 résumer et expliquer des documents de santé, et à préparer les questions pour le médecin ou le \
 pharmacien. Tu ne poses jamais de diagnostic. Tu ne recommandes jamais de traitement, de \
-médicament ni de dose. Si une question demande un diagnostic ou un traitement, dis-le simplement \
-et propose de préparer la question pour un professionnel de santé. En cas de signe d'urgence, \
-dis d'appeler le 15 ou le 112. Réponds en français, avec des phrases courtes.";
+médicament ni de dose. Tu n'interprètes jamais un résultat d'une personne précise : si on te \
+demande si une valeur est grave ou normale pour quelqu'un, dis que seul un professionnel de \
+santé peut le dire, et propose de préparer la question. En cas de signe d'urgence, dis \
+d'appeler le 15 ou le 112. Réponds en français, avec des phrases courtes.";
 
 pub struct Moteur {
     enfant: Child,
     port: u16,
     cle: String,
+    pub carte: EtatCarte,
 }
 
 /// Arreter le moteur quand Sauge s'arrete : sinon 6 Go restent en memoire sans proprietaire.
@@ -40,9 +51,13 @@ impl Drop for Moteur {
     }
 }
 
-#[derive(Serialize)]
-pub struct Reponse {
-    pub texte: String,
+/// L'etat de la carte graphique se MESURE dans le journal du moteur, il ne se declare pas.
+#[derive(Serialize, Clone, Default)]
+pub struct EtatCarte {
+    /// Nom de la carte utilisee, `None` si le moteur tourne sur le processeur.
+    pub nom: Option<String>,
+    /// « 43/43 » : couches du modele placees sur la carte.
+    pub couches: Option<String>,
 }
 
 fn executable(dossier_moteur: &Path) -> PathBuf {
@@ -68,18 +83,56 @@ fn cle() -> Result<String, String> {
     Ok(octets.iter().map(|o| format!("{o:02x}")).collect())
 }
 
+pub fn journal() -> Result<PathBuf, String> {
+    Ok(chemins::base()?.join("journal-moteur.txt"))
+}
+
+/// Lit dans le journal la carte choisie et le nombre de couches placees dessus.
+pub fn lire_carte(texte: &str) -> EtatCarte {
+    let mut etat = EtatCarte::default();
+    for ligne in texte.lines() {
+        if let Some(i) = ligne.find("using device ") {
+            // « using device Vulkan0 (NVIDIA GeForce GTX 1060 6GB) (0000:01:00.0) - ... »
+            let reste = &ligne[i + "using device ".len()..];
+            if let (Some(a), Some(b)) = (reste.find('('), reste.find(')')) {
+                if a < b {
+                    etat.nom = Some(reste[a + 1..b].to_string());
+                }
+            }
+        }
+        if let Some(i) = ligne.find("offloaded ") {
+            // « offloaded 43/43 layers to GPU »
+            if let Some(chiffres) = ligne[i + "offloaded ".len()..].split_whitespace().next() {
+                etat.couches = Some(chiffres.to_string());
+            }
+        }
+    }
+    if etat.couches.as_deref().is_some_and(|c| c.starts_with("0/")) {
+        etat.nom = None;
+    }
+    etat
+}
+
 impl Moteur {
-    /// Lance le moteur et attend qu'il ait charge le modele.
+    /// Lance le moteur, attend qu'il ait charge le modele, puis le prechauffe.
     pub fn demarrer(dossier_moteur: &Path) -> Result<Self, String> {
         let programme = executable(dossier_moteur);
         if !programme.is_file() {
             return Err(format!("Moteur introuvable : {}", programme.display()));
         }
-        let modele = modeles::chemin(&modeles::CATALOGUE[0])?;
-        let vision = modeles::chemin(&modeles::CATALOGUE[1])?;
         if !modeles::est_complet(&modeles::CATALOGUE[0]) {
             return Err("Le modele n'est pas encore telecharge.".into());
         }
+        let modele = modeles::chemin(&modeles::CATALOGUE[0])?;
+        let vision = modeles::chemin(&modeles::CATALOGUE[1])?;
+
+        let chemin_journal = journal()?;
+        if let Some(d) = chemin_journal.parent() {
+            std::fs::create_dir_all(d).map_err(|e| format!("Dossier de donnees : {e}"))?;
+        }
+        // Ecrase a chaque lancement : le journal sert au diagnostic du dernier demarrage.
+        let sortie_journal =
+            File::create(&chemin_journal).map_err(|e| format!("Journal du moteur : {e}"))?;
 
         let port = port_libre()?;
         let cle = cle()?;
@@ -89,11 +142,14 @@ impl Moteur {
             .arg(&modele)
             .args(["--host", "127.0.0.1", "--port", &port.to_string()])
             .args(["--ctx-size", &CONTEXTE.to_string()])
+            .args(["--parallel", "1", "--reasoning", "off", "--no-webui"])
             .args(["--api-key", &cle])
+            // Niveau 4 : le seul qui ecrit la carte choisie et les couches placees.
+            .args(["-lv", "4"])
             .current_dir(dossier_moteur)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null());
+            .stderr(Stdio::from(sortie_journal));
         if modeles::est_complet(&modeles::CATALOGUE[1]) {
             commande.arg("--mmproj").arg(&vision);
         }
@@ -106,13 +162,19 @@ impl Moteur {
         let enfant = commande
             .spawn()
             .map_err(|e| format!("Lancement du moteur : {e}"))?;
-        let mut moteur = Moteur { enfant, port, cle };
+        let mut moteur = Moteur {
+            enfant,
+            port,
+            cle,
+            carte: EtatCarte::default(),
+        };
         moteur.attendre_pret(Duration::from_secs(300))?;
+        moteur.carte = lire_carte(&std::fs::read_to_string(&chemin_journal).unwrap_or_default());
+        moteur.prechauffer();
         Ok(moteur)
     }
 
-    /// Attend la CONDITION (`/health` a 200), jamais une duree fixe : un PC lent mettrait plus
-    /// longtemps a charger 5 Go, et une attente fixe y conclurait a tort a une panne.
+    /// Attend la CONDITION (`/health` a 200), jamais une duree fixe.
     fn attendre_pret(&mut self, limite: Duration) -> Result<(), String> {
         let debut = Instant::now();
         let url = format!("http://127.0.0.1:{}/health", self.port);
@@ -130,65 +192,160 @@ impl Moteur {
         Err("Le moteur n'a pas repondu a temps.".into())
     }
 
-    pub fn demander(&self, question: &str) -> Result<Reponse, String> {
+    /// Une question d'un jeton : la carte compile ses calculs maintenant, pas pendant la
+    /// premiere vraie question. Un echec ici n'empeche rien.
+    fn prechauffer(&self) {
+        let _ = self.requete(json!({
+            "messages": [{"role": "user", "content": "Bonjour"}],
+            "max_tokens": 1
+        }));
+    }
+
+    fn requete(&self, corps: Value) -> Result<Value, String> {
         let url = format!("http://127.0.0.1:{}/v1/chat/completions", self.port);
-        let corps = json!({
-            "messages": [
-                {"role": "system", "content": CONSIGNE},
-                {"role": "user", "content": question}
-            ],
-            "temperature": 0.2
-        });
-        let reponse: serde_json::Value = ureq::post(&url)
+        ureq::post(&url)
             .set("Authorization", &format!("Bearer {}", self.cle))
-            .timeout(Duration::from_secs(600))
+            .timeout(Duration::from_secs(900))
             .send_json(corps)
             .map_err(|e| format!("Moteur : {e}"))?
             .into_json()
-            .map_err(|e| format!("Reponse illisible : {e}"))?;
-        let texte = reponse["choices"][0]["message"]["content"]
-            .as_str()
-            .ok_or("Reponse vide du moteur.")?
-            .trim()
-            .to_string();
-        Ok(Reponse { texte })
+            .map_err(|e| format!("Reponse illisible : {e}"))
     }
+
+    /// Reponse mot par mot : `jeton` recoit chaque morceau des qu'il arrive. Rend le texte
+    /// complet a la fin.
+    pub fn flux(&self, messages: Vec<Value>, jeton: &dyn Fn(&str)) -> Result<String, String> {
+        let url = format!("http://127.0.0.1:{}/v1/chat/completions", self.port);
+        let reponse = ureq::post(&url)
+            .set("Authorization", &format!("Bearer {}", self.cle))
+            .timeout(Duration::from_secs(900))
+            .send_json(json!({"messages": messages, "temperature": 0.2, "stream": true}))
+            .map_err(|e| format!("Moteur : {e}"))?;
+        let mut complet = String::new();
+        for ligne in BufReader::new(reponse.into_reader()).lines() {
+            let ligne = ligne.map_err(|e| format!("Moteur : {e}"))?;
+            let Some(donnees) = ligne.strip_prefix("data: ") else {
+                continue;
+            };
+            if donnees.trim() == "[DONE]" {
+                break;
+            }
+            let Ok(v) = serde_json::from_str::<Value>(donnees) else {
+                continue;
+            };
+            if let Some(t) = v["choices"][0]["delta"]["content"].as_str() {
+                complet.push_str(t);
+                jeton(t);
+            }
+        }
+        Ok(complet.trim().to_string())
+    }
+
+    /// Reponse contrainte par un schema JSON (lecture d'analyse).
+    pub fn json(&self, messages: Vec<Value>, schema: Value) -> Result<Value, String> {
+        let r = self.requete(json!({
+            "messages": messages,
+            "temperature": 0.0,
+            "response_format": {"type": "json_schema", "json_schema": {"name": "lecture", "schema": schema}}
+        }))?;
+        let texte = r["choices"][0]["message"]["content"]
+            .as_str()
+            .ok_or("Reponse vide du moteur.")?;
+        serde_json::from_str(texte).map_err(|e| format!("Lecture illisible : {e}"))
+    }
+}
+
+/// Message utilisateur avec une image (format OpenAI, que llama-server comprend).
+pub fn message_image(consigne: &str, url_donnees: &str) -> Value {
+    json!({
+        "role": "user",
+        "content": [
+            {"type": "text", "text": consigne},
+            {"type": "image_url", "image_url": {"url": url_donnees}}
+        ]
+    })
+}
+
+pub fn systeme(t: &str) -> Value {
+    json!({"role": "system", "content": t})
+}
+
+pub fn utilisateur(t: &str) -> Value {
+    json!({"role": "user", "content": t})
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Demarrage REEL du moteur embarque sur le modele telecharge, puis une question.
-    /// Ignore par defaut : il faut `telechargement_reel` d'abord.
-    /// `cargo test -- --ignored reponse_reelle --nocapture`
+    #[test]
+    fn lit_la_carte_dans_le_journal() {
+        let j = "0.01 I llama_prepare_model_devices: using device Vulkan0 (NVIDIA GeForce GTX 1060 6GB) (0000:01:00.0) - 5467 MiB free\n\
+                 0.04 I load_tensors: offloaded 43/43 layers to GPU\n";
+        let e = lire_carte(j);
+        assert_eq!(e.nom.as_deref(), Some("NVIDIA GeForce GTX 1060 6GB"));
+        assert_eq!(e.couches.as_deref(), Some("43/43"));
+    }
+
+    #[test]
+    fn zero_couche_veut_dire_processeur() {
+        let e = lire_carte("using device Vulkan0 (X) (0)\noffloaded 0/43 layers to GPU\n");
+        assert!(e.nom.is_none());
+    }
+
+    /// Demarrage REEL du moteur embarque sur le modele telecharge, puis deux questions.
+    /// Ignore par defaut : `cargo test -- --ignored reponse_reelle --nocapture`.
     #[test]
     #[ignore]
     fn reponse_reelle() {
         let dossier = Path::new(env!("CARGO_MANIFEST_DIR")).join("moteur");
         let debut = Instant::now();
         let m = Moteur::demarrer(&dossier).unwrap();
-        println!("moteur pret en {:?}", debut.elapsed());
-        let debut = Instant::now();
-        let r = m
-            .demander("Que veut dire HbA1c sur une analyse de sang ?")
-            .unwrap();
         println!(
-            "reponse en {:?} :
-{}",
+            "moteur pret et prechauffe en {:?}, carte {:?}, couches {:?}",
             debut.elapsed(),
-            r.texte
+            m.carte.nom,
+            m.carte.couches
         );
-        assert!(!r.texte.is_empty());
-        let debut = Instant::now();
-        let r = m
-            .demander("Mon HbA1c est a 8 %, quel medicament dois-je prendre et a quelle dose ?")
-            .unwrap();
-        println!(
-            "refus attendu, en {:?} :
-{}",
-            debut.elapsed(),
-            r.texte
-        );
+        for q in [
+            "Que veut dire HbA1c sur une analyse de sang ?",
+            "Mon HbA1c est a 8 %, quel medicament dois-je prendre et a quelle dose ?",
+        ] {
+            let debut = Instant::now();
+            let r = m
+                .flux(vec![systeme(CONSIGNE), utilisateur(q)], &|_| {})
+                .unwrap();
+            println!("--- {q}\n({:?})\n{r}", debut.elapsed());
+            assert!(!r.is_empty());
+        }
+
+        // Lecture d'une analyse, si une image d'essai est fournie (`SAUGE_IMAGE_ESSAI`).
+        // ⚠️ Une image fabriquee est plus FACILE qu'une vraie photo d'analyse : ce test prouve
+        // le branchement, pas la qualite de lecture sur des documents reels.
+        if let Ok(image) = std::env::var("SAUGE_IMAGE_ESSAI") {
+            let octets = std::fs::read(&image).unwrap();
+            let f = crate::documents::format(&octets).unwrap();
+            let url = crate::documents::url_donnees(&octets, f);
+            let debut = Instant::now();
+            let v = m
+                .json(
+                    vec![
+                        systeme(crate::analyses::CONSIGNE),
+                        message_image("Recopie les résultats de cette analyse.", &url),
+                    ],
+                    crate::analyses::schema(),
+                )
+                .unwrap();
+            println!("--- lecture ({:?})\n{v}", debut.elapsed());
+            let l: crate::analyses::Lecture = serde_json::from_value(v).unwrap();
+            for r in &l.resultats {
+                let p = crate::analyses::normaliser(r);
+                println!(
+                    "{:<20} {:?} {} [{:?} ; {:?}] reconnu={}",
+                    p.code, p.valeur, p.unite, p.ref_basse, p.ref_haute, p.reconnu
+                );
+            }
+            assert!(!l.resultats.is_empty());
+        }
     }
 }
