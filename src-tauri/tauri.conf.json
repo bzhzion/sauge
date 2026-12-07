@@ -18,7 +18,8 @@
         "minWidth": 560,
         "minHeight": 480,
         "center": true,
-        "resizable": true
+        "resizable": true,
+        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --lang=fr-FR"
       }
     ],
     "security": {

@@ -50,3 +50,5 @@ versions par tags `vX.Y.Z`.
   sont recopiées un niveau trop bas. En développement, le dossier source sert de repli.
 - Vite ne surveille plus `src-tauri`, où il butait sur des exécutables verrouillés (EBUSY).
 - Plugins npm `opener` et `dialog` alignés sur les versions des crates.
+- Les champs date s'affichaient au format de la langue du système (`mm/jj/aaaa` sur un Windows
+  anglais) : la fenêtre est forcée en français (`--lang=fr-FR`).
