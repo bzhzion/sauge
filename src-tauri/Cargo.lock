@@ -3859,6 +3859,7 @@ dependencies = [
  "age",
  "base64 0.23.1",
  "getrandom 0.3.4",
+ "lopdf",
  "pdf-extract",
  "rusqlite",
  "serde",

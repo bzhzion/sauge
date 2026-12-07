@@ -26,6 +26,8 @@ getrandom = "0.3"
 tauri-plugin-opener = "2"
 rusqlite = { version = "0.40.2", features = ["bundled"] }
 pdf-extract = "0.12.1"
+# Repli quand pdf-extract echoue sur un PDF qui a pourtant du texte (table CMap qu'il ne sait pas lire).
+lopdf = { version = "0.42", default-features = false, features = ["wasm_js"] }
 age = "0.12.1"
 zip = { version = "7.3.0", default-features = false, features = ["deflate"] }
 base64 = "0.23.1"

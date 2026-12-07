@@ -26,6 +26,8 @@ use crate::{chemins, modeles};
 
 const CONTEXTE: u32 = 8192;
 
+pub const REPONSE_COUPEE: &str = "La lecture a été interrompue : la réponse dépassait la longueur permise. Essayez avec une photo nette d'une seule page.";
+
 /// Consigne de cadrage. ⛔ Sauge est un organiseur, jamais un outil de diagnostic : c'est une
 /// obligation reglementaire (MDR) ET contractuelle (conditions HAI-DEF).
 pub const CONSIGNE: &str = "Tu es Sauge, un organiseur de santé familiale. Tu aides à ranger, \
@@ -143,6 +145,10 @@ impl Moteur {
             .args(["--host", "127.0.0.1", "--port", &port.to_string()])
             .args(["--ctx-size", &CONTEXTE.to_string()])
             .args(["--parallel", "1", "--reasoning", "off", "--no-webui"])
+            // ⚠️ `--reasoning off` ne suffit pas : sur un compte rendu reel, le modele a ouvert sa
+            // reflexion cachee quand meme et y a passe 4096 jetons, reponse vide. Un budget nul
+            // la referme des qu'elle s'ouvre.
+            .args(["--reasoning-budget", "0"])
             .args(["--api-key", &cle])
             // Niveau 4 : le seul qui ecrit la carte choisie et les couches placees.
             .args(["-lv", "4"])
@@ -242,12 +248,29 @@ impl Moteur {
     }
 
     /// Reponse contrainte par un schema JSON (lecture d'analyse).
-    pub fn json(&self, messages: Vec<Value>, schema: Value) -> Result<Value, String> {
+    /// ⚠️ Sans `max_tokens`, une lecture qui s'emballe remplit tout le contexte (releve sur un
+    /// vrai compte rendu : 6 minutes, puis un JSON coupe). Une reponse coupee est refusee avec
+    /// un message clair, jamais rendue a moitie.
+    pub fn json(
+        &self,
+        messages: Vec<Value>,
+        schema: Value,
+        max_tokens: u32,
+    ) -> Result<Value, String> {
         let r = self.requete(json!({
             "messages": messages,
             "temperature": 0.0,
+            "max_tokens": max_tokens,
             "response_format": {"type": "json_schema", "json_schema": {"name": "lecture", "schema": schema}}
         }))?;
+        if r["choices"][0]["finish_reason"].as_str() == Some("length") {
+            // Essais seulement : garder la reponse coupee pour en etudier la forme.
+            #[cfg(test)]
+            if let Ok(f) = std::env::var("SAUGE_REPONSE_COUPEE") {
+                let _ = std::fs::write(f, r.to_string());
+            }
+            return Err(REPONSE_COUPEE.into());
+        }
         let texte = r["choices"][0]["message"]["content"]
             .as_str()
             .ok_or("Reponse vide du moteur.")?;
@@ -334,6 +357,7 @@ mod tests {
                         message_image("Recopie les résultats de cette analyse.", &url),
                     ],
                     crate::analyses::schema(),
+                    crate::analyses::JETONS_LECTURE,
                 )
                 .unwrap();
             println!("--- lecture ({:?})\n{v}", debut.elapsed());

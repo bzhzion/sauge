@@ -16,7 +16,8 @@ versions par tags `vX.Y.Z`.
 - Repère des mots d'urgence avant toute question au modèle : renvoi vers le 15, le 112 et le 3114.
 - Premier écran de questions, avec consigne « organiseur, jamais diagnostic ».
 - Tests réels, ignorés par défaut : téléchargement complet du modèle (`telechargement_reel`) et
-  démarrage du moteur avec deux questions (`reponse_reelle`).
+  démarrage du moteur avec deux questions (`reponse_reelle`), et lecture d'un dossier de vrais
+  comptes rendus (`lecture_reelle`, `SAUGE_DOCS_ESSAI`), qui n'affiche que des compteurs.
 - Contrôle des contrastes WCAG 2.2 AA (`scripts/verifier-contrastes.py`) et CI Linux.
 - Base du foyer (SQLite locale) : un dossier par personne, avec consentement obligatoire
   (la personne elle-même, ou son représentant légal).
@@ -52,3 +53,12 @@ versions par tags `vX.Y.Z`.
 - Plugins npm `opener` et `dialog` alignés sur les versions des crates.
 - Les champs date s'affichaient au format de la langue du système (`mm/jj/aaaa` sur un Windows
   anglais) : la fenêtre est forcée en français (`--lang=fr-FR`).
+- Un PDF de laboratoire avec du texte était annoncé comme « un scan » quand `pdf-extract`
+  échouait sur sa table de caractères : `lopdf` prend le relais.
+- Un compte rendu de plusieurs pages débordait du contexte du modèle et la lecture sortait
+  coupée : le texte garde ses pages et se lit par paquets de pages entières.
+- Une lecture occupait le moteur plusieurs minutes puis échouait : malgré `--reasoning off`, le
+  modèle ouvrait sa réflexion cachée et y passait tout son budget, réponse vide. Le moteur part
+  avec `--reasoning-budget 0`, la réponse est plafonnée (lignes et jetons), et une réponse coupée
+  donne un message clair.
+- Les titres de section sans valeur (« HÉMOGRAMME ») ne sont plus proposés comme résultats.

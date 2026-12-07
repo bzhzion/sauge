@@ -18,7 +18,7 @@ mod urgence;
 
 use rusqlite::Connection;
 use serde::Serialize;
-use serde_json::{Value, json};
+use serde_json::json;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard};
@@ -299,30 +299,11 @@ struct LectureAnalyse {
 #[tauri::command]
 async fn lire_analyse(app: AppHandle, document_id: i64) -> R<LectureAnalyse> {
     let (image, texte) = contenu_pour_modele(&app.state::<Etat>(), document_id)?;
-    let v: Value = avec_moteur(&app, move |m| {
-        let mut messages = vec![moteur::systeme(analyses::CONSIGNE)];
-        match (image, texte) {
-            (Some(url), _) => messages.push(moteur::message_image(
-                "Recopie les résultats de cette analyse.",
-                &url,
-            )),
-            (_, Some(t)) => messages.push(moteur::utilisateur(&format!(
-                "Recopie les résultats de cette analyse :\n\n{t}"
-            ))),
-            _ => return Err("Document vide.".into()),
-        }
-        m.json(messages, analyses::schema())
+    let (date, propositions) = avec_moteur(&app, move |m| {
+        analyses::lire(m, image.as_deref(), texte.as_deref())
     })
     .await?;
-    let lecture: analyses::Lecture =
-        serde_json::from_value(v).map_err(|e| format!("Lecture illisible : {e}"))?;
-    Ok(LectureAnalyse {
-        date: lecture
-            .date_imprimee
-            .as_deref()
-            .and_then(analyses::date_iso),
-        propositions: lecture.resultats.iter().map(analyses::normaliser).collect(),
-    })
+    Ok(LectureAnalyse { date, propositions })
 }
 
 #[tauri::command]
@@ -446,9 +427,10 @@ async fn preparer_questions(app: AppHandle, texte: String) -> R<Vec<String>> {
             ],
             json!({
                 "type": "object",
-                "properties": {"questions": {"type": "array", "items": {"type": "string"}}},
+                "properties": {"questions": {"type": "array", "items": {"type": "string"}, "maxItems": 8}},
                 "required": ["questions"]
             }),
+            1024,
         )
     })
     .await?;

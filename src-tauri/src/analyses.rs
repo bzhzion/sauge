@@ -1,17 +1,16 @@
 //! Normalisation des valeurs lues sur une analyse : du code ordinaire, jamais le modele.
 //!
 //! Le modele RECOPIE ce qui est imprime (libelle, nombre, unite, bornes du laboratoire). Ici on
-//! range : nom canonique, virgule decimale, unite commune pour pouvoir tracer une courbe.
+//! range : nom canonique, virgule decimale, bornes decoupees.
 //!
 //! ⛔ **Aucun calcul clinique** (debit de filtration renale, score de risque) : ce serait un
-//! dispositif medical. Une conversion d'unite n'en est pas un : elle ne change pas
-//! l'information, elle l'exprime dans une autre unite.
+//! dispositif medical. ⛔ **Aucune conversion d'unite** non plus (voir `ANALYSES`).
 //! ⛔ **Les bornes viennent du laboratoire**, jamais d'une table de Sauge ni du modele.
 
 use serde::{Deserialize, Serialize};
 
 /// Ce que le modele rend, champ par champ, tel qu'imprime.
-#[derive(Deserialize, Debug)]
+#[derive(Deserialize, Serialize, Debug)]
 pub struct Lu {
     pub libelle: String,
     pub valeur: String,
@@ -358,6 +357,7 @@ pub fn schema() -> serde_json::Value {
             "date_imprimee": {"type": "string"},
             "resultats": {
                 "type": "array",
+                "maxItems": LIGNES_MAX,
                 "items": {
                     "type": "object",
                     "properties": {
@@ -381,16 +381,114 @@ libellé, la valeur, l'unité, et les valeurs de référence exactement comme el
 laisse le champ vide. Recopie la date du prélèvement exactement comme elle est imprimée, sans \
 la reformuler. N'invente rien. N'interprète rien. Ne commente rien.";
 
-#[derive(Deserialize, Debug)]
+#[derive(Deserialize, Serialize, Debug)]
 pub struct Lecture {
     #[serde(default)]
     pub date_imprimee: Option<String>,
     pub resultats: Vec<Lu>,
 }
 
+/// Plafond de lignes par demande : une lecture qui boucle s'arrete la, au lieu de remplir tout
+/// le contexte.
+pub const LIGNES_MAX: usize = 60;
+/// Plafond de la reponse. Avec `CARACTERES_PAR_PAQUET` et la consigne, une demande tient dans
+/// les 8192 jetons du contexte.
+pub const JETONS_LECTURE: u32 = 4096;
+/// Un PDF long se lit par paquets de pages (environ 2,6 caracteres par jeton sur un compte
+/// rendu reel). ⚠️ D'un seul bloc, un compte rendu de 6 pages remplissait le contexte et la
+/// reponse sortait coupee.
+pub const CARACTERES_PAR_PAQUET: usize = 5000;
+
+/// Decoupe le texte d'un PDF en paquets de pages entieres. Une page plus longue que le
+/// plafond est coupee entre deux lignes, jamais au milieu d'une ligne.
+pub fn paquets(texte: &str, max: usize) -> Vec<String> {
+    let mut morceaux: Vec<&str> = Vec::new();
+    for page in texte.split(crate::documents::SAUT_DE_PAGE) {
+        if page.chars().count() <= max {
+            morceaux.push(page);
+        } else {
+            morceaux.extend(page.split_inclusive('\n'));
+        }
+    }
+    let mut sortie: Vec<String> = Vec::new();
+    let mut courant = String::new();
+    for m in morceaux {
+        let m = m.trim_end_matches('\n');
+        if m.trim().is_empty() {
+            continue;
+        }
+        if !courant.is_empty() && courant.chars().count() + m.chars().count() + 1 > max {
+            sortie.push(std::mem::take(&mut courant));
+        }
+        if !courant.is_empty() {
+            courant.push('\n');
+        }
+        courant.push_str(m);
+    }
+    if !courant.trim().is_empty() {
+        sortie.push(courant);
+    }
+    sortie
+}
+
+/// Demande au modele de recopier une analyse, en image (URL de donnees) ou en texte de PDF.
+/// Un texte long est lu par paquets ; les lignes sont mises bout a bout, la premiere date lue
+/// est gardee.
+pub fn interroger(
+    m: &crate::moteur::Moteur,
+    image: Option<&str>,
+    texte: Option<&str>,
+) -> Result<Lecture, String> {
+    use crate::moteur::{message_image, systeme, utilisateur};
+    let demandes: Vec<serde_json::Value> = match (image, texte) {
+        (Some(url), _) => vec![message_image(
+            "Recopie les résultats de cette analyse.",
+            url,
+        )],
+        (_, Some(t)) => paquets(t, CARACTERES_PAR_PAQUET)
+            .iter()
+            .map(|p| utilisateur(&format!("Recopie les résultats de cette analyse :\n\n{p}")))
+            .collect(),
+        _ => return Err("Document vide.".into()),
+    };
+    if demandes.is_empty() {
+        return Err("Document vide.".into());
+    }
+    let mut tout = Lecture {
+        date_imprimee: None,
+        resultats: Vec::new(),
+    };
+    for d in demandes {
+        let v = m.json(vec![systeme(CONSIGNE), d], schema(), JETONS_LECTURE)?;
+        let l: Lecture =
+            serde_json::from_value(v).map_err(|e| format!("Lecture illisible : {e}"))?;
+        if tout.date_imprimee.is_none() {
+            tout.date_imprimee = l.date_imprimee.filter(|d| !d.trim().is_empty());
+        }
+        tout.resultats.extend(l.resultats);
+    }
+    // Un titre de section (« HEMOGRAMME ») n'a pas de valeur : ce n'est pas un resultat.
+    tout.resultats.retain(|r| !r.valeur.trim().is_empty());
+    Ok(tout)
+}
+
+/// Lecture complete : le modele recopie, le code range. Rien n'est enregistre ici.
+pub fn lire(
+    m: &crate::moteur::Moteur,
+    image: Option<&str>,
+    texte: Option<&str>,
+) -> Result<(Option<String>, Vec<Proposee>), String> {
+    let l = interroger(m, image, texte)?;
+    Ok((
+        l.date_imprimee.as_deref().and_then(date_iso),
+        l.resultats.iter().map(normaliser).collect(),
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
 
     fn lu(l: &str, v: &str, u: &str) -> Lu {
         Lu {
@@ -469,10 +567,99 @@ mod tests {
     }
 
     #[test]
+    fn un_pdf_long_se_lit_par_pages_entieres() {
+        let saut = crate::documents::SAUT_DE_PAGE.to_string();
+        let page = |n: usize| format!("Page {n}\n{}", "x".repeat(30));
+        let texte = [page(1), page(2), page(3)].join(&saut);
+        // Tout tient : un seul paquet.
+        assert_eq!(paquets(&texte, 1000).len(), 1);
+        // Deux pages tiennent par paquet, jamais une page coupee.
+        let p = paquets(&texte, 85);
+        assert_eq!(p.len(), 2);
+        assert!(p[0].contains("Page 1") && p[0].contains("Page 2"));
+        assert!(p[1].starts_with("Page 3"));
+        assert!(p.iter().all(|x| x.chars().count() <= 85));
+        assert!(paquets("", 100).is_empty());
+    }
+
+    #[test]
+    fn une_page_trop_longue_se_coupe_entre_deux_lignes() {
+        let lignes: Vec<String> = (0..40)
+            .map(|i| format!("Analyse {i:02} : 1,{i:02}"))
+            .collect();
+        let p = paquets(&lignes.join("\n"), 200);
+        assert!(p.len() > 1);
+        assert!(p.iter().all(|x| x.chars().count() <= 200));
+        // Chaque ligne se retrouve entiere dans un paquet.
+        for l in &lignes {
+            assert!(p.iter().any(|x| x.lines().any(|y| y == l)), "{l}");
+        }
+    }
+
+    #[test]
     fn une_analyse_inconnue_garde_son_libelle() {
         let p = normaliser(&lu("Procalcitonine", "0,05", "ng/mL"));
         assert!(!p.reconnu);
         assert_eq!(p.valeur, Some(0.05));
         assert!(p.code.starts_with("autre:"));
+    }
+
+    /// Lecture de VRAIS comptes rendus, rangés dans le dossier `SAUGE_DOCS_ESSAI` (PDF ou
+    /// photos). Pour chaque fichier, la lecture brute est écrite à côté (`.lecture.json`), pour
+    /// être comparée au document par un script. ⛔ Données de santé : le dossier est hors de
+    /// tout dépôt, et rien de ce test ne s'imprime dans la console sauf les compteurs.
+    #[test]
+    #[ignore]
+    fn lecture_reelle() {
+        let Ok(dossier) = std::env::var("SAUGE_DOCS_ESSAI") else {
+            return;
+        };
+        let m =
+            crate::moteur::Moteur::demarrer(&Path::new(env!("CARGO_MANIFEST_DIR")).join("moteur"))
+                .unwrap();
+        let mut fichiers: Vec<_> = std::fs::read_dir(&dossier)
+            .unwrap()
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| {
+                matches!(
+                    p.extension().and_then(|e| e.to_str()),
+                    Some("pdf" | "png" | "jpg")
+                )
+            })
+            .collect();
+        fichiers.sort();
+        for f in fichiers {
+            let octets = std::fs::read(&f).unwrap();
+            let format = crate::documents::format(&octets).unwrap();
+            let debut = std::time::Instant::now();
+            let r = if format.est_image() {
+                interroger(
+                    &m,
+                    Some(&crate::documents::url_donnees(&octets, format)),
+                    None,
+                )
+            } else {
+                match crate::documents::texte_pdf(&octets) {
+                    Some(t) => interroger(&m, None, Some(&t)),
+                    None => Err("PDF sans texte".into()),
+                }
+            };
+            let sortie = f.with_extension(format!(
+                "{}.lecture.json",
+                f.extension().unwrap().to_str().unwrap()
+            ));
+            match r {
+                Ok(l) => {
+                    println!(
+                        "{} : {} lignes en {:?}",
+                        f.file_name().unwrap().to_string_lossy(),
+                        l.resultats.len(),
+                        debut.elapsed()
+                    );
+                    std::fs::write(sortie, serde_json::to_string_pretty(&l).unwrap()).unwrap();
+                }
+                Err(e) => println!("{} : ERREUR {e}", f.file_name().unwrap().to_string_lossy()),
+            }
+        }
     }
 }
