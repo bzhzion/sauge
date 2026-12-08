@@ -46,6 +46,20 @@ export function vueQuestions(personnes: Personne[]): HTMLElement {
         dire('Urgence possible : le modèle n’a pas été interrogé.');
       } else {
         reponse.textContent = r.texte;
+        if (r.sources.length > 0) {
+          // Le texte vérifié lui-même, déplié à la demande : quoi que le modèle en dise,
+          // l'utilisateur peut lire la fiche.
+          bloc.append(h('div', { class: 'sources' },
+            h('p', {}, 'Fiches vérifiées lues pour répondre (MedlinePlus, National Library of Medicine, traduites en français) :'),
+            ...r.sources.map((s) => h('details', {},
+              h('summary', {}, s.titre),
+              h('div', { class: 'fiche' }, s.texte.replace(/^## .*\n/, '')),
+              h('p', { class: 'aide' },
+                h('a', { href: s.url }, 'Fiche d’origine en anglais'),
+                `, mise à jour le ${new Date(s.mise_a_jour).toLocaleDateString('fr-FR')}.`)))));
+        } else {
+          bloc.append(h('p', { class: 'aide' }, 'Sauge n’a trouvé aucune fiche vérifiée pour cette question.'));
+        }
         bloc.append(h('p', { class: 'aide' }, 'Réponse produite par un modèle : elle peut contenir des erreurs et ne remplace pas un professionnel de santé.'));
         const g = garderPour(texte);
         if (g) bloc.append(g);

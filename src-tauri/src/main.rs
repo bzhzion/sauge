@@ -10,6 +10,7 @@ mod analyses;
 mod base;
 mod chemins;
 mod conditions;
+mod corpus;
 mod documents;
 mod modeles;
 mod moteur;
@@ -448,30 +449,30 @@ async fn preparer_questions(app: AppHandle, texte: String) -> R<Vec<String>> {
 // ── Questions libres ─────────────────────────────────────────────────────────────────────
 
 #[derive(Serialize)]
-#[serde(tag = "type", content = "texte")]
+#[serde(tag = "type")]
 enum Reponse {
-    Urgence(&'static str),
-    Texte(String),
+    Urgence {
+        texte: &'static str,
+    },
+    /// `sources` : les fiches verifiees que le modele a lues, affichees sous la reponse.
+    Texte {
+        texte: String,
+        sources: Vec<corpus::Source>,
+    },
 }
 
 #[tauri::command]
 async fn demander(app: AppHandle, question: String, canal: String) -> R<Reponse> {
     // ⛔ Le repere d'urgence passe AVANT le modele, et le modele n'est pas interroge.
     if urgence::detecter(&question) {
-        return Ok(Reponse::Urgence(urgence::MESSAGE));
+        return Ok(Reponse::Urgence {
+            texte: urgence::MESSAGE,
+        });
     }
     let jeton = emetteur(&app, &canal);
-    let texte = avec_moteur(&app, move |m| {
-        m.flux(
-            vec![
-                moteur::systeme(moteur::CONSIGNE),
-                moteur::utilisateur(&question),
-            ],
-            &jeton,
-        )
-    })
-    .await?;
-    Ok(Reponse::Texte(texte))
+    let (messages, sources) = corpus::preparer(&question);
+    let texte = avec_moteur(&app, move |m| m.flux(messages, &jeton)).await?;
+    Ok(Reponse::Texte { texte, sources })
 }
 
 // ── Sauvegarde ───────────────────────────────────────────────────────────────────────────

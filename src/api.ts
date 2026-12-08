@@ -55,7 +55,10 @@ export interface Proposee {
 export interface Symptome { id?: number; date: string; description: string }
 export interface Rappel { id?: number; personne_id?: number; titre: string; date: string; genre: string; fait?: boolean }
 export interface Question { id: number; texte: string; posee: boolean }
-export type Reponse = { type: 'Urgence'; texte: string } | { type: 'Texte'; texte: string };
+export type Source = { titre: string; url: string; mise_a_jour: string; texte: string };
+export type Reponse =
+  | { type: 'Urgence'; texte: string }
+  | { type: 'Texte'; texte: string; sources: Source[] };
 
 // Réponses mot par mot : chaque requête a son canal, et son rappel reçoit les morceaux.
 const canaux = new Map<string, (t: string) => void>();

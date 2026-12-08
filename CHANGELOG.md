@@ -44,6 +44,16 @@ versions par tags `vX.Y.Z`.
   petite taille, versions inverse et une couleur, compositions horizontale et empilée, icône
   d'application et favicon. Tout est produit par `brand/build/generer.py`, contrôlé en CI.
 - Police Nunito embarquée (OFL), sans chargement depuis Internet.
+- Corpus vérifié de 113 fiches d'examens de laboratoire MedlinePlus (National Library of
+  Medicine, domaine public), traduites en français et relues trois fois, avec le lien vers la
+  fiche d'origine et sa date. Seules les rubriques « ce que c'est », « à quoi ça sert » et
+  « préparation » sont gardées : la rubrique qui interprète les résultats est exclue.
+- Recherche des fiches par nom d'examen (SQLite FTS5 en mémoire, sans accents), qui ignore les
+  mots trop généraux, les unités et les nombres.
+- Sous chaque réponse, les fiches lues sont dépliables en texte intégral, avec leur source.
+- `scripts/corpus-medlineplus.py` (extraction, assemblage, vérification) et son contrôle en CI :
+  mêmes fiches que l'original, mêmes rubriques, chaque nombre de l'original présent.
+- Banc `banc_reel_corpus` : quelles fiches chaque vraie question amène.
 
 ### Modifié
 
@@ -58,6 +68,9 @@ versions par tags `vX.Y.Z`.
   Sauge », plus de rappel du 15 hors urgence, aucun adjectif de jugement ni catégorie
   (« anémie », « prédiabète ») sur une valeur de la personne, aucune plage de référence de
   mémoire ni conversion d'unité, et des explications générales là où il refusait tout.
+- Les questions libres sont répondues à partir des fiches vérifiées, et plus de la mémoire du
+  modèle. Sans fiche, Sauge le dit et propose une question pour le professionnel de santé
+  (la mémoire du modèle confondait les plaquettes avec des globules blancs).
 
 ### Corrigé
 

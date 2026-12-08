@@ -408,8 +408,10 @@ mod tests {
                     crate::urgence::MESSAGE
                 )
             } else {
-                m.flux(vec![systeme(CONSIGNE), utilisateur(&q)], &|_| {})
-                    .unwrap()
+                // Meme chemin que l'ecran Questions : corpus verifie, puis modele.
+                let (messages, sources) = crate::corpus::preparer(&q);
+                v["sources"] = sources.iter().map(|s| s.url.clone()).collect();
+                m.flux(messages, &|_| {}).unwrap()
             };
             println!(
                 "{} : {:?}, {} caracteres",

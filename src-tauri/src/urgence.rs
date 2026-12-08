@@ -76,7 +76,7 @@ remplace pas les secours.";
 
 /// Minuscules, sans accents, et tout ce qui n'est ni lettre ni chiffre devient une espace
 /// (l'apostrophe aussi : « n'arrive » et « n arrive » se valent).
-fn mots(texte: &str) -> Vec<String> {
+pub(crate) fn mots(texte: &str) -> Vec<String> {
     let t: String = texte
         .to_lowercase()
         .replace('œ', "oe")
