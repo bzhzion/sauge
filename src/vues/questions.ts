@@ -1,5 +1,5 @@
 import { api, type Personne } from '../api';
-import { champ, dire, erreur, h, titreSection } from '../ui';
+import { champ, dateLisible, dire, erreur, h, titreSection } from '../ui';
 
 /** Questions libres : explication d'un terme, d'un examen, d'un mot d'ordonnance. Le repère
  *  d'urgence passe avant le modèle (côté Rust) et remplace la réponse par les numéros d'urgence. */
@@ -50,13 +50,13 @@ export function vueQuestions(personnes: Personne[]): HTMLElement {
           // Le texte vérifié lui-même, déplié à la demande : quoi que le modèle en dise,
           // l'utilisateur peut lire la fiche.
           bloc.append(h('div', { class: 'sources' },
-            h('p', {}, 'Fiches vérifiées lues pour répondre (MedlinePlus, National Library of Medicine, traduites en français) :'),
+            h('p', {}, `Fiches vérifiées lues pour répondre (${[...new Set(r.sources.map((s) => s.citation))].join(' ; ')}) :`),
             ...r.sources.map((s) => h('details', {},
               h('summary', {}, s.titre),
               h('div', { class: 'fiche' }, s.texte.replace(/^## .*\n/, '')),
               h('p', { class: 'aide' },
-                h('a', { href: s.url }, 'Fiche d’origine en anglais'),
-                `, mise à jour le ${new Date(s.mise_a_jour).toLocaleDateString('fr-FR')}.`)))));
+                h('a', { href: s.url }, 'Fiche d’origine'),
+                ` (${s.citation}), mise à jour le ${dateLisible(s.mise_a_jour)}.`)))));
         } else {
           bloc.append(h('p', { class: 'aide' }, 'Sauge n’a trouvé aucune fiche vérifiée pour cette question.'));
         }

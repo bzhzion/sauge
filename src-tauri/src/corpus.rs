@@ -1,26 +1,37 @@
-//! Corpus verifie : les fiches d'examens de MedlinePlus (domaine public, National Library of
-//! Medicine), traduites en francais, embarquees dans l'application.
+//! Corpus verifie : des fiches de sante tirees de sources sous licence ouverte, traduites en
+//! francais si besoin. Elles sont construites, controlees et signees par le programme
+//! `bzhzion/sauge-corpus`, qui les range dans une base SQLite.
 //!
 //! ⛔ Le modele de Sauge est petit et son savoir medical n'est pas fiable : un banc de vraies
 //! questions (2026-12-08) l'a vu ecrire « les plaquettes sont un type de globule blanc » malgre
-//! toutes les consignes. Il n'explique donc plus un examen de memoire : le code cherche les fiches
-//! qui parlent de la question, les donne au modele, et l'ecran affiche leur source.
+//! toutes les consignes. Il n'explique donc rien de memoire : le code cherche les fiches qui
+//! parlent de la question, les donne au modele, et l'ecran affiche leur source.
+//!
+//! Deux bases possibles, de meme format :
+//! - le **socle**, embarque dans l'application (les fiches d'examens de laboratoire) : Sauge
+//!   marche sans rien telecharger ;
+//! - la base **telechargee** (`corpus_maj.rs`), signee, plus complete, qui le remplace des
+//!   qu'elle est la, sauf si elle est plus ancienne que lui.
 //!
 //! On cherche sur les NOMS (titre, autres noms, abreviations des laboratoires francais), jamais
 //! dans le corps des fiches : « taux » ou « sang » y sont partout et ameneraient des fiches sans
 //! rapport. Un mot qui nomme trop de fiches ne compte pas non plus.
-//!
-//! Seules trois rubriques sont gardees : definition, usage, preparation. « Que veulent dire les
-//! resultats » est exclue : ce serait interpreter (`corpus/SOURCES.md`).
 
-use rusqlite::Connection;
-use serde::{Deserialize, Serialize};
+use rusqlite::{Connection, MAIN_DB, OpenFlags};
+use serde::Serialize;
 use serde_json::Value;
-use std::sync::{Mutex, OnceLock};
+use std::path::PathBuf;
+use std::sync::{Mutex, MutexGuard};
 
+use crate::chemins;
 use crate::moteur::{CONSIGNE, systeme, utilisateur};
 
-const FICHES: &str = include_str!("../corpus/glossaire.json");
+/// Format de base que ce Sauge sait lire. ⛔ Contrat avec `sauge-corpus` (`base.py`, FORMAT) :
+/// une base d'un autre format est refusee, jamais lue a moitie.
+pub const FORMAT: &str = "1";
+
+/// Socle : produit par `python -m sauge_corpus construire src-tauri/corpus/socle.sqlite --socle`.
+const SOCLE: &[u8] = include_bytes!("../corpus/socle.sqlite");
 
 /// Fiches donnees au modele pour une question : assez pour un bilan qui cite deux examens, pas
 /// au point de remplir le contexte (une fiche fait jusqu'a 600 jetons).
@@ -125,72 +136,121 @@ const VIDES: &[&str] = &[
     "umol",
 ];
 
-#[derive(Deserialize, Serialize, Clone, Debug)]
-pub struct Fiche {
-    pub slug: String,
-    pub url: String,
-    pub mise_a_jour: String,
-    pub titre: String,
-    #[serde(default)]
-    pub autres_noms: Vec<String>,
-    #[serde(default)]
-    pub termes_fr: Vec<String>,
-    pub definition: Option<String>,
-    pub usage: Option<String>,
-    pub preparation: Option<String>,
-}
-
-/// Ce que l'ecran affiche sous une reponse : d'ou vient ce que le modele a lu.
+/// Une fiche lue pour une question, et ce que l'ecran en affiche.
 #[derive(Serialize, Clone, Debug)]
-pub struct Source {
+pub struct Fiche {
+    pub cle: String,
+    /// Origine a citer (« MedlinePlus, National Library of Medicine, traduites en francais »).
+    pub citation: String,
     pub titre: String,
     pub url: String,
     pub mise_a_jour: String,
-    /// Le texte vérifié lui-même, affiché tel quel : quoi que le modèle en dise, l'utilisateur
-    /// lit la fiche.
+    /// Le texte verifie lui-meme, donne au modele et affiche tel quel : quoi que le modele en
+    /// dise, l'utilisateur lit la fiche.
     pub texte: String,
 }
 
-struct Index {
-    fiches: Vec<Fiche>,
-    base: Mutex<Connection>,
+/// Ce que l'ecran affiche sous une reponse.
+pub type Source = Fiche;
+
+/// Etat du corpus en service, pour l'ecran « Fiches verifiees ».
+#[derive(Serialize, Clone, Debug)]
+pub struct Etat {
+    pub version: String,
+    pub fiches: i64,
+    pub telecharge: bool,
 }
 
-fn index() -> &'static Index {
-    static INDEX: OnceLock<Index> = OnceLock::new();
-    INDEX.get_or_init(|| {
-        let fiches: Vec<Fiche> =
-            serde_json::from_str(FICHES).expect("corpus/glossaire.json illisible");
-        let c = Connection::open_in_memory().expect("SQLite en memoire");
-        c.execute_batch(
-            "CREATE VIRTUAL TABLE noms USING fts5(titre, termes, \
-             tokenize = 'unicode61 remove_diacritics 2');",
-        )
-        .expect("FTS5");
-        for (i, f) in fiches.iter().enumerate() {
-            let termes = f
-                .autres_noms
-                .iter()
-                .chain(&f.termes_fr)
-                .cloned()
-                .collect::<Vec<_>>()
-                .join(" ; ");
-            c.execute(
-                "INSERT INTO noms(rowid, titre, termes) VALUES (?1, ?2, ?3)",
-                rusqlite::params![i as i64, f.titre, termes],
-            )
-            .expect("insertion");
-        }
-        Index {
+struct Base {
+    c: Connection,
+    etat: Etat,
+}
+
+static BASE: Mutex<Option<Base>> = Mutex::new(None);
+
+/// Base telechargee, a cote des modeles.
+pub fn chemin_telecharge() -> Result<PathBuf, String> {
+    Ok(chemins::base()?.join("corpus").join("corpus.sqlite"))
+}
+
+/// Format, version et nombre de fiches d'une base ouverte ; refuse un autre format.
+pub fn lire_meta(c: &Connection) -> Result<(String, i64), String> {
+    let meta = |cle: &str| -> Result<String, String> {
+        c.query_row("SELECT valeur FROM meta WHERE cle = ?1", [cle], |r| {
+            r.get(0)
+        })
+        .map_err(|e| format!("Corpus illisible ({cle}) : {e}"))
+    };
+    let format = meta("format")?;
+    if format != FORMAT {
+        return Err(format!(
+            "Corpus au format {format}, Sauge lit le format {FORMAT}."
+        ));
+    }
+    let fiches = meta("fiches")?
+        .parse::<i64>()
+        .map_err(|e| format!("Corpus illisible (fiches) : {e}"))?;
+    Ok((meta("version")?, fiches))
+}
+
+fn socle() -> Base {
+    let mut c = Connection::open_in_memory().expect("SQLite en memoire");
+    c.deserialize_bytes(MAIN_DB, SOCLE)
+        .expect("socle du corpus illisible");
+    let (version, fiches) = lire_meta(&c).expect("socle du corpus d'un autre format");
+    Base {
+        c,
+        etat: Etat {
+            version,
             fiches,
-            base: Mutex::new(c),
-        }
+            telecharge: false,
+        },
+    }
+}
+
+fn telechargee() -> Result<Base, String> {
+    let chemin = chemin_telecharge()?;
+    if !chemin.exists() {
+        return Err("absente".into());
+    }
+    let c = Connection::open_with_flags(
+        &chemin,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(|e| format!("Corpus telecharge : {e}"))?;
+    let (version, fiches) = lire_meta(&c)?;
+    Ok(Base {
+        c,
+        etat: Etat {
+            version,
+            fiches,
+            telecharge: true,
+        },
     })
 }
 
-#[cfg(test)]
-fn fiches() -> &'static [Fiche] {
-    &index().fiches
+/// La base en service : la telechargee si elle est lisible et pas plus ancienne que le socle
+/// (un Sauge mis a jour peut embarquer un socle plus recent qu'une vieille base).
+fn base() -> MutexGuard<'static, Option<Base>> {
+    let mut garde = BASE.lock().unwrap_or_else(|e| e.into_inner());
+    if garde.is_none() {
+        let s = socle();
+        *garde = Some(match telechargee() {
+            Ok(t) if t.etat.version >= s.etat.version => t,
+            _ => s,
+        });
+    }
+    garde
+}
+
+/// Ferme la base en service : la prochaine lecture reprend la meilleure. Appelee avant de
+/// remplacer le fichier telecharge (sous Windows, un fichier ouvert ne se remplace pas).
+pub fn fermer() {
+    *BASE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+pub fn etat() -> Etat {
+    base().as_ref().expect("corpus").etat.clone()
 }
 
 /// Un motif FTS5 par mot de la question (sans accents ni mots vides) : le mot EXACT, au
@@ -235,9 +295,9 @@ fn motifs(question: &str) -> Vec<String> {
 }
 
 /// Fiches dont un nom figure dans la question, les plus pertinentes d'abord.
-pub fn chercher(question: &str) -> Vec<&'static Fiche> {
-    let ix = index();
-    let c = ix.base.lock().expect("verrou du corpus");
+pub fn chercher(question: &str) -> Vec<Fiche> {
+    let garde = base();
+    let c = &garde.as_ref().expect("corpus").c;
     let utiles: Vec<String> = motifs(question)
         .into_iter()
         .filter(|motif| {
@@ -255,32 +315,30 @@ pub fn chercher(question: &str) -> Vec<&'static Fiche> {
         return Vec::new();
     }
     let mut req = c
-        .prepare("SELECT rowid FROM noms WHERE noms MATCH ?1 ORDER BY bm25(noms) LIMIT ?2")
-        .expect("requete");
-    let lignes = req
-        .query_map(
-            rusqlite::params![utiles.join(" OR "), FICHES_MAX as i64],
-            |r| r.get::<_, i64>(0),
+        .prepare(
+            "SELECT f.cle, s.citation, f.titre, f.url, f.mise_a_jour, f.texte \
+             FROM (SELECT rowid, bm25(noms) AS rang FROM noms WHERE noms MATCH ?1 \
+                   ORDER BY rang LIMIT ?2) n \
+             JOIN fiches f ON f.id = n.rowid JOIN sources s ON s.id = f.source \
+             ORDER BY n.rang",
         )
-        .expect("recherche");
-    lignes
-        .filter_map(Result::ok)
-        .filter_map(|i| ix.fiches.get(i as usize))
-        .collect()
-}
-
-fn rubriques(f: &Fiche) -> String {
-    let mut t = format!("## {}\n", f.titre);
-    for (nom, texte) in [
-        ("Ce que c'est", &f.definition),
-        ("À quoi ça sert", &f.usage),
-        ("Préparation", &f.preparation),
-    ] {
-        if let Some(x) = texte {
-            t.push_str(&format!("{nom} :\n{x}\n"));
-        }
-    }
-    t
+        .expect("requete");
+    req.query_map(
+        rusqlite::params![utiles.join(" OR "), FICHES_MAX as i64],
+        |r| {
+            Ok(Fiche {
+                cle: r.get(0)?,
+                citation: r.get(1)?,
+                titre: r.get(2)?,
+                url: r.get(3)?,
+                mise_a_jour: r.get(4)?,
+                texte: r.get(5)?,
+            })
+        },
+    )
+    .expect("recherche")
+    .filter_map(Result::ok)
+    .collect()
 }
 
 /// Consigne et question telles qu'envoyees au modele, et les sources a afficher. Seul chemin
@@ -300,12 +358,18 @@ pub fn preparer(question: &str) -> (Vec<Value>, Vec<Source>) {
              professionnel de santé.\n\n",
         );
     } else {
-        message.push_str(
-            "Fiches vérifiées (MedlinePlus, National Library of Medicine, traduites en \
-             français) :\n\n",
-        );
+        let mut citations: Vec<&str> = Vec::new();
         for f in &trouvees {
-            message.push_str(&rubriques(f));
+            if !citations.contains(&f.citation.as_str()) {
+                citations.push(&f.citation);
+            }
+        }
+        message.push_str(&format!(
+            "Fiches vérifiées ({}) :\n\n",
+            citations.join(" ; ")
+        ));
+        for f in &trouvees {
+            message.push_str(&f.texte);
             message.push('\n');
         }
         message.push_str(
@@ -316,102 +380,88 @@ pub fn preparer(question: &str) -> (Vec<Value>, Vec<Source>) {
     }
     message.push_str("Question : ");
     message.push_str(question);
-    let sources = trouvees
-        .iter()
-        .map(|f| Source {
-            titre: f.titre.clone(),
-            url: f.url.clone(),
-            mise_a_jour: f.mise_a_jour.clone(),
-            texte: rubriques(f),
-        })
-        .collect();
-    (vec![systeme(CONSIGNE), utilisateur(&message)], sources)
+    (vec![systeme(CONSIGNE), utilisateur(&message)], trouvees)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn slugs(q: &str) -> Vec<&'static str> {
-        chercher(q).iter().map(|f| f.slug.as_str()).collect()
+    fn cles(q: &str) -> Vec<String> {
+        chercher(q).into_iter().map(|f| f.cle).collect()
     }
 
     #[test]
-    fn le_corpus_est_complet_et_source() {
-        assert!(fiches().len() >= 100);
-        for f in fiches() {
-            assert!(
-                f.url.starts_with("https://medlineplus.gov/lab-tests/"),
-                "{}",
-                f.slug
-            );
-            assert!(!f.titre.trim().is_empty(), "{}", f.slug);
-            // Deux fiches n'ont pas de definition chez MedlinePlus (« blood-in-urine »,
-            // « how-to-prepare-for-a-lab-test ») : au moins une rubrique non vide suffit.
-            assert!(
-                [&f.definition, &f.usage, &f.preparation]
-                    .iter()
-                    .any(|r| r.as_deref().is_some_and(|t| !t.trim().is_empty())),
-                "{}",
-                f.slug
-            );
-            assert!(!f.mise_a_jour.is_empty(), "{}", f.slug);
-        }
+    fn le_socle_est_du_format_attendu_et_complet() {
+        let s = socle();
+        assert!(!s.etat.telecharge);
+        assert!(s.etat.fiches >= 100, "{}", s.etat.fiches);
+        let (sans_texte, sans_url): (i64, i64) =
+            s.c.query_row(
+                "SELECT sum(trim(texte) = ''), \
+                 sum(url NOT LIKE 'https://medlineplus.gov/lab-tests/%') FROM fiches",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!((sans_texte, sans_url), (0, 0));
     }
 
     #[test]
-    fn chaque_fiche_traduite_a_son_original() {
-        let en: Vec<Value> =
-            serde_json::from_str(include_str!("../corpus/original-en.json")).unwrap();
-        assert_eq!(en.len(), fiches().len());
-        for (o, f) in en.iter().zip(fiches()) {
-            assert_eq!(o["slug"], f.slug.as_str());
-            for (cle, fr) in [
-                ("definition", &f.definition),
-                ("usage", &f.usage),
-                ("preparation", &f.preparation),
-            ] {
-                assert_eq!(o.get(cle).is_some(), fr.is_some(), "{} : {cle}", f.slug);
-            }
-        }
+    fn une_base_d_un_autre_format_est_refusee() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(
+            "CREATE TABLE meta (cle TEXT PRIMARY KEY, valeur TEXT); \
+             INSERT INTO meta VALUES ('format', '2'), ('version', 'x'), ('fiches', '1');",
+        )
+        .unwrap();
+        assert!(lire_meta(&c).unwrap_err().contains("format 2"));
     }
 
     #[test]
-    fn aucun_tiret_cadratin_ni_conversion_annoncee() {
-        assert!(!FICHES.contains('\u{2014}'));
+    fn aucun_tiret_cadratin() {
+        let n: i64 = socle()
+            .c
+            .query_row(
+                "SELECT count(*) FROM fiches WHERE instr(texte, ?1) OR instr(titre, ?1)",
+                [char::from_u32(0x2014).unwrap().to_string()],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(n, 0);
     }
 
     #[test]
     fn trouve_un_examen_par_son_nom_francais() {
         assert_eq!(
-            slugs("que veut dire NFS sur mon analyse ?")[0],
+            cles("que veut dire NFS sur mon analyse ?")[0],
             "complete-blood-count-cbc"
         );
-        assert!(slugs("mon taux de plaquettes est bas").contains(&"platelet-tests"));
+        assert!(cles("mon taux de plaquettes est bas").contains(&"platelet-tests".to_string()));
         assert_eq!(
-            slugs("c'est quoi la TSH")[0],
+            cles("c'est quoi la TSH")[0],
             "tsh-thyroid-stimulating-hormone-test"
         );
-        assert_eq!(slugs("Ferritine à 300")[0], "ferritin-blood-test");
+        assert_eq!(cles("Ferritine à 300")[0], "ferritin-blood-test");
     }
 
     #[test]
     fn les_accents_ne_comptent_pas() {
-        assert_eq!(slugs("creatinine")[0], "creatinine-test");
-        assert_eq!(slugs("CRÉATININE")[0], "creatinine-test");
+        assert_eq!(cles("creatinine")[0], "creatinine-test");
+        assert_eq!(cles("CRÉATININE")[0], "creatinine-test");
     }
 
     #[test]
     fn un_mot_generique_n_amene_aucune_fiche() {
-        assert!(slugs("j'ai fait une prise de sang, que veut dire mon dosage ?").is_empty());
-        assert!(slugs("quel temps fera-t-il demain").is_empty());
+        assert!(cles("j'ai fait une prise de sang, que veut dire mon dosage ?").is_empty());
+        assert!(cles("quel temps fera-t-il demain").is_empty());
         // Debut de mot : « dire » ne doit pas trouver la bilirubine « directe ».
-        assert!(slugs("que veut dire ceci ?").is_empty());
-        assert!(slugs("et pour le reste ?").is_empty());
+        assert!(cles("que veut dire ceci ?").is_empty());
+        assert!(cles("et pour le reste ?").is_empty());
         // Les valeurs de la personne ne cherchent pas : « 9 » trouvait le CA 19-9.
-        assert!(slugs("mon taux est a 9 et 1 sur mes analyses").is_empty());
-        assert!(slugs("I have a question").is_empty());
-        assert!(slugs("12.5 mg/mmol").is_empty());
+        assert!(cles("mon taux est a 9 et 1 sur mes analyses").is_empty());
+        assert!(cles("I have a question").is_empty());
+        assert!(cles("12.5 mg/mmol").is_empty());
     }
 
     /// Fiches trouvees pour chaque question du banc prive (`SAUGE_BANC`). N'affiche que
@@ -424,7 +474,7 @@ mod tests {
         };
         for l in std::fs::read_to_string(f).unwrap().lines() {
             let v: Value = serde_json::from_str(l).unwrap();
-            println!("{} : {:?}", v["id"], slugs(v["question"].as_str().unwrap()));
+            println!("{} : {:?}", v["id"], cles(v["question"].as_str().unwrap()));
         }
     }
 
@@ -433,7 +483,10 @@ mod tests {
         let (messages, sources) = preparer("Que veut dire ferritine ?");
         assert_eq!(messages[0]["content"], CONSIGNE);
         let message = messages[1]["content"].as_str().unwrap();
-        assert!(message.contains("## Dosage de la ferritine"));
+        assert!(message.starts_with(
+            "Fiches vérifiées (MedlinePlus, National Library of Medicine, traduites en \
+             français) :\n\n## Dosage de la ferritine\nCe que c'est :\n"
+        ));
         assert!(message.contains("sans rien ajouter de ta mémoire"));
         // La question vient APRES les fiches et la regle.
         assert!(message.ends_with("Question : Que veut dire ferritine ?"));
@@ -442,6 +495,7 @@ mod tests {
             "https://medlineplus.gov/lab-tests/ferritin-blood-test/"
         );
         assert!(sources[0].texte.contains("ferritine"));
+        assert!(sources[0].citation.starts_with("MedlinePlus"));
 
         let (messages, sources) = preparer("Quel temps fera-t-il demain ?");
         assert!(sources.is_empty());

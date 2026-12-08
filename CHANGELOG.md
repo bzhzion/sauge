@@ -52,13 +52,21 @@ versions par tags `vX.Y.Z`.
   mots trop généraux, les unités et les nombres.
 - Sous chaque réponse, les fiches lues sont dépliables en texte intégral, avec leur source.
 - `scripts/corpus-medlineplus.py` (extraction, assemblage, vérification) et son contrôle en CI :
-  mêmes fiches que l'original, mêmes rubriques, chaque nombre de l'original présent.
+  mêmes fiches que l'original, mêmes rubriques, chaque nombre de l'original présent. Déplacés
+  depuis dans `bzhzion/sauge-corpus`.
 - Banc `banc_reel_corpus` : quelles fiches chaque vraie question amène.
 - Avis de licence MIT de llama.cpp livré avec le moteur, récupéré à la source.
 - `scripts/dependances_windows.py` : chaque DLL importée par l'application et par le moteur est
   livrée avec eux, ou fournie par Windows. Le script de préparation du moteur échoue sinon.
 - Garde-fou au démarrage : un binaire compilé sans `npm run tauri build` refuse de s'ouvrir sur
   une page « localhost refused to connect ».
+- Mise à jour des fiches vérifiées : écran « Fiches vérifiées » (version en service, recherche
+  et téléchargement d'une nouvelle version, toujours à la demande), et téléchargement de la
+  dernière version avec le modèle. La base est signée (Ed25519) : Sauge refuse une signature
+  fausse, un format inconnu, une version plus ancienne, un fichier dont la taille ou
+  l'empreinte diffère du manifeste, et une décompression plus longue qu'annoncé. Rien n'est
+  remplacé avant le dernier contrôle, et aucune donnée du foyer n'est envoyée.
+- Sous chaque réponse, la source de chaque fiche lue.
 
 ### Modifié
 
@@ -76,6 +84,9 @@ versions par tags `vX.Y.Z`.
 - Les questions libres sont répondues à partir des fiches vérifiées, et plus de la mémoire du
   modèle. Sans fiche, Sauge le dit et propose une question pour le professionnel de santé
   (la mémoire du modèle confondait les plaquettes avec des globules blancs).
+- Le corpus vit dans son propre dépôt (`bzhzion/sauge-corpus`), qui le contrôle et le publie.
+  Sauge embarque les fiches d'examens en secours (base SQLite `corpus/socle.sqlite`, même
+  format que la base téléchargée), et lit la base téléchargée dès qu'elle est plus récente.
 - Moteur Windows élagué à ce que `llama-server` charge vraiment, lu dans les tables d'import :
   26 fichiers au lieu de 52, 90 Mo au lieu de 106. Installateur Windows : 19,4 Mio.
 

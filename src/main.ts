@@ -7,6 +7,7 @@ import { vueAccueil } from './vues/accueil';
 import { vuePersonne, formulairePersonne } from './vues/personne';
 import { vueQuestions } from './vues/questions';
 import { vueSauvegarde } from './vues/sauvegarde';
+import { vueCorpus } from './vues/corpus';
 
 const contenu = document.getElementById('contenu') as HTMLElement;
 const navigation = document.getElementById('navigation') as HTMLElement;
@@ -27,7 +28,7 @@ function afficher(vue: HTMLElement) {
 
 // ── Navigation ───────────────────────────────────────────────────────────────────────────
 
-type Cible = { type: 'accueil' } | { type: 'questions' } | { type: 'sauvegarde' } | { type: 'personne'; id: number } | { type: 'nouvelle' };
+type Cible = { type: 'accueil' } | { type: 'questions' } | { type: 'sauvegarde' } | { type: 'corpus' } |{ type: 'personne'; id: number } | { type: 'nouvelle' };
 let courante: Cible = { type: 'accueil' };
 
 export async function naviguer(cible: Cible = courante): Promise<void> {
@@ -42,6 +43,8 @@ export async function naviguer(cible: Cible = courante): Promise<void> {
         return afficher(vueQuestions(personnes));
       case 'sauvegarde':
         return afficher(vueSauvegarde(() => naviguer({ type: 'accueil' })));
+      case 'corpus':
+        return afficher(await vueCorpus());
       case 'nouvelle':
         return afficher(
           formulairePersonne(null, async (id) => naviguer({ type: 'personne', id }), () => naviguer({ type: 'accueil' })),
@@ -79,7 +82,10 @@ function dessinerNavigation(personnes: Personne[]) {
       ...personnes.map((p) => bouton(p.nom, { type: 'personne', id: p.id }, est('personne', p.id))),
       bouton('+ Ajouter une personne', { type: 'nouvelle' }, est('nouvelle')),
     ),
-    h('ul', {}, bouton('Sauvegarde', { type: 'sauvegarde' }, est('sauvegarde'))),
+    h('ul', {},
+      bouton('Fiches vérifiées', { type: 'corpus' }, est('corpus')),
+      bouton('Sauvegarde', { type: 'sauvegarde' }, est('sauvegarde')),
+    ),
   );
   navigation.hidden = false;
 }
@@ -148,7 +154,7 @@ function vueTelechargement(modeles: EtatFichier[]): HTMLElement {
   stop.addEventListener('click', () => void api.interrompre());
   return h('section', { class: 'etape' },
     titreSection('Télécharger le modèle'),
-    h('p', {}, 'Environ 6 Go, une seule fois. Ensuite, Sauge fonctionne sans Internet.'),
+    h('p', {}, 'Environ 6 Go, une seule fois, avec la dernière version des fiches vérifiées. Ensuite, Sauge fonctionne sans Internet.'),
     liste,
     h('div', { class: 'actions' }, lancer, stop),
   );

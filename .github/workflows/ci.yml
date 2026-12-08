@@ -54,10 +54,6 @@ jobs:
       - name: Contrastes (WCAG 2.2 AA)
         run: python3 scripts/verifier-contrastes.py
 
-      # Traduction alignee sur l'original : memes fiches, memes rubriques, nombres gardes.
-      - name: Corpus verifie (MedlinePlus)
-        run: python3 scripts/corpus-medlineplus.py verifier
-
       # fontTools epingle : une autre version peut arrondir les traces du nom autrement, et le
       # controle echouerait sans ecart reel. Environnement isole dans le dossier temporaire du
       # job (le runner garde `/tmp` d'un job a l'autre), rien sur le Python du systeme.

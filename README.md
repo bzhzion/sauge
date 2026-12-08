@@ -40,6 +40,17 @@ MedGemma 2 relève des conditions
 de Google. Sauge ne redistribue pas les poids : l'application les télécharge chez l'utilisateur,
 après acceptation explicite de ces conditions.
 
+## Fiches vérifiées
+
+Le modèle répond à partir de fiches de santé vérifiées, construites, contrôlées et signées par
+le dépôt `bzhzion/sauge-corpus`. Sauge embarque un socle (`src-tauri/corpus/socle.sqlite`, les
+fiches d'examens) et télécharge la base complète depuis `dl.breizhzion.com/sauge-corpus/`, à la
+demande de l'utilisateur. Refaire le socle :
+
+```sh
+cd ../sauge-corpus && python -m sauge_corpus construire ../sauge/src-tauri/corpus/socle.sqlite --socle
+```
+
 ## Versions
 
 La version vit dans les tags git (`vX.Y.Z`), jamais dans les manifestes, figés à `0.0.0`.

@@ -11,6 +11,7 @@ mod base;
 mod chemins;
 mod conditions;
 mod corpus;
+mod corpus_maj;
 mod documents;
 mod modeles;
 mod moteur;
@@ -133,12 +134,41 @@ async fn telecharger(app: AppHandle) -> R<()> {
                 let _ = app2.emit("progression", p);
             })?;
         }
+        // Le corpus complet vient avec le modele, dans le meme geste de l'utilisateur. Un
+        // echec ne bloque rien : le socle embarque reste en service, et l'ecran « Fiches
+        // verifiees » montre la version et permet de reessayer.
+        if let Ok(Some(m)) = corpus_maj::verifier() {
+            let _ = corpus_maj::installer(&m);
+        }
         Ok::<(), String>(())
     })
     .await;
     // Remis a zero quoi qu'il arrive, sinon un echec bloquerait tout nouvel essai.
     etat.telechargement_en_cours.store(false, Ordering::SeqCst);
     resultat.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn corpus_etat() -> corpus::Etat {
+    corpus::etat()
+}
+
+/// Seul acces reseau du corpus, toujours a la demande de l'utilisateur.
+#[tauri::command]
+async fn corpus_verifier() -> R<Option<corpus_maj::Manifeste>> {
+    tauri::async_runtime::spawn_blocking(corpus_maj::verifier)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn corpus_installer() -> R<corpus::Etat> {
+    tauri::async_runtime::spawn_blocking(|| match corpus_maj::verifier()? {
+        Some(m) => corpus_maj::installer(&m),
+        None => Ok(corpus::etat()),
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -535,6 +565,9 @@ fn main() {
             accepter_conditions,
             telecharger,
             interrompre,
+            corpus_etat,
+            corpus_verifier,
+            corpus_installer,
             demarrer_moteur,
             personnes,
             enregistrer_personne,

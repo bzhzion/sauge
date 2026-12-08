@@ -55,7 +55,9 @@ export interface Proposee {
 export interface Symptome { id?: number; date: string; description: string }
 export interface Rappel { id?: number; personne_id?: number; titre: string; date: string; genre: string; fait?: boolean }
 export interface Question { id: number; texte: string; posee: boolean }
-export type Source = { titre: string; url: string; mise_a_jour: string; texte: string };
+export type Source = { cle: string; citation: string; titre: string; url: string; mise_a_jour: string; texte: string };
+export interface EtatCorpus { version: string; fiches: number; telecharge: boolean }
+export interface ManifesteCorpus { version: string; fiches: number; taille: number }
 export type Reponse =
   | { type: 'Urgence'; texte: string }
   | { type: 'Texte'; texte: string; sources: Source[] };
@@ -79,6 +81,9 @@ export const api = {
   accepterConditions: () => invoke<void>('accepter_conditions'),
   telecharger: () => invoke<void>('telecharger'),
   interrompre: () => invoke<void>('interrompre'),
+  corpusEtat: () => invoke<EtatCorpus>('corpus_etat'),
+  corpusVerifier: () => invoke<ManifesteCorpus | null>('corpus_verifier'),
+  corpusInstaller: () => invoke<EtatCorpus>('corpus_installer'),
   demarrerMoteur: () => invoke<Carte>('demarrer_moteur'),
 
   personnes: () => invoke<Personne[]>('personnes'),
