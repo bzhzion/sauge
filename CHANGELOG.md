@@ -70,4 +70,6 @@ versions par tags `vX.Y.Z`.
   modèle ouvrait sa réflexion cachée et y passait tout son budget, réponse vide. Le moteur part
   avec `--reasoning-budget 0`, la réponse est plafonnée (lignes et jetons), et une réponse coupée
   donne un message clair.
+- La feuille était décalée vers la gauche dans l'icône d'application : elle est maintenant
+  centrée sur sa boîte englobante, mesurée sur le dessin.
 - Les titres de section sans valeur (« HÉMOGRAMME ») ne sont plus proposés comme résultats.

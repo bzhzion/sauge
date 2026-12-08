@@ -38,6 +38,9 @@ EPAISSEUR = 11
 EPAISSEUR_PETITE = 22
 # En dessous de cette taille d'affichage, on utilise la coupe petite taille.
 SEUIL_PETIT = 48
+# Part de la tuile occupée par le plus grand côté de la feuille (taille validée le 2026-12-08).
+OCCUPATION = 0.5273
+OCCUPATION_PETITE = 0.6428
 
 
 def bez(p, t):
@@ -153,11 +156,34 @@ def composition(couleur_symbole, couleur_nom, empile=False):
     return larg, 256, corps
 
 
+def encombrement(petit):
+    """Boîte englobante du symbole (feuille et queue) sur son carré de 256, mesurée sur le
+    dessin et non supposée. ⚠️ Centrer la tuile sur le centre du carré décalait la feuille
+    vers la gauche (relevé par painteau le 2026-12-08) : la feuille tournée n'est pas centrée
+    dans son carré."""
+    import math
+
+    c = s = math.sqrt(0.5)
+    pts = [bez(p, i / 200) for p in (DROIT, GAUCHE) for i in range(201)]
+    # Queue : rectangle x -6..6, y 100..126, bouts arrondis (rayon 6).
+    pts += [(x, y) for x in (-6.0, 6.0) for y in (100.0, 126.0)]
+    pts += [(6 * math.cos(a / 20 * math.pi), 120 + 6 * math.sin(a / 20 * math.pi)) for a in range(41)]
+    glob = [(128 + x * c - y * s, 132 + x * s + y * c) for x, y in pts]
+    if petit:
+        glob = [(128 + (x - 128) * 1.1, 128 + (y - 128) * 1.1) for x, y in glob]
+    xs, ys = [p[0] for p in glob], [p[1] for p in glob]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
 def tuile(couleur_fond, rayon, petit):
-    """Icône d'application : tuile vert sauge, feuille claire, courbe en creux sur la tuile."""
-    k = 0.82 if petit else 0.74
+    """Icône d'application : tuile vert sauge, feuille claire, courbe en creux sur la tuile.
+    La feuille est centrée sur sa boîte englobante, et occupe la même part de la tuile
+    (`OCCUPATION`) quelle que soit la coupe."""
+    x0, y0, x1, y1 = encombrement(petit)
+    k = (OCCUPATION_PETITE if petit else OCCUPATION) * 256 / max(x1 - x0, y1 - y0)
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
     return (f'<rect width="256" height="256" rx="{rayon}" fill="{couleur_fond}"/>'
-            f'<g transform="translate(128 128) scale({k}) translate(-128 -130)">'
+            f'<g transform="translate(128 128) scale({k:.4f}) translate({n(-cx)} {n(-cy)})">'
             f'{symbole(FOND, petit, ident="t")}</g>')
 
 
