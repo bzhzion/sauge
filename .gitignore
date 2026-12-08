@@ -16,6 +16,8 @@
 # Moteur embarque, produit par scripts/preparer-moteur.py. Des binaires d'un tiers versionnes
 # ici se perimeraient en silence ; le script fait autorite, avec son empreinte attendue.
 src-tauri/moteur/
+# Runtime Visual C++ pose a cote de sauge.exe, produit par le meme script.
+src-tauri/runtime/
 .scratch/
 
 # Secrets

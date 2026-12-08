@@ -54,6 +54,11 @@ versions par tags `vX.Y.Z`.
 - `scripts/corpus-medlineplus.py` (extraction, assemblage, vérification) et son contrôle en CI :
   mêmes fiches que l'original, mêmes rubriques, chaque nombre de l'original présent.
 - Banc `banc_reel_corpus` : quelles fiches chaque vraie question amène.
+- Avis de licence MIT de llama.cpp livré avec le moteur, récupéré à la source.
+- `scripts/dependances_windows.py` : chaque DLL importée par l'application et par le moteur est
+  livrée avec eux, ou fournie par Windows. Le script de préparation du moteur échoue sinon.
+- Garde-fou au démarrage : un binaire compilé sans `npm run tauri build` refuse de s'ouvrir sur
+  une page « localhost refused to connect ».
 
 ### Modifié
 
@@ -71,8 +76,18 @@ versions par tags `vX.Y.Z`.
 - Les questions libres sont répondues à partir des fiches vérifiées, et plus de la mémoire du
   modèle. Sans fiche, Sauge le dit et propose une question pour le professionnel de santé
   (la mémoire du modèle confondait les plaquettes avec des globules blancs).
+- Moteur Windows élagué à ce que `llama-server` charge vraiment, lu dans les tables d'import :
+  26 fichiers au lieu de 52, 90 Mo au lieu de 106. Installateur Windows : 19,4 Mio.
 
 ### Corrigé
+
+- Le moteur restait en mémoire (environ 6 Go) après la fermeture de Sauge : il est arrêté à la
+  sortie, et sous Windows rattaché à un objet Job qui le tue aussi sur un plantage ou un arrêt
+  forcé de Sauge.
+- Sur un Windows neuf, ni le moteur ni l'application ne démarraient : le runtime Visual C++
+  (`msvcp140`, `vcruntime140`) n'était pas livré. Il l'est, à côté de chacun.
+- La construction de l'installateur échouait : `@tauri-apps/api` avait glissé en 2.13, la crate
+  `tauri` est en 2.11. Le paquet npm est épinglé sur la version de la crate.
 
 - Une valeur d'analyse n'est jamais convertie d'unité : la valeur, l'unité et les références
   restent celles du laboratoire (5,8 mmol/L s'affichait « 1,045 g/L »).

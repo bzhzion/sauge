@@ -55,6 +55,13 @@ pub struct Moteur {
 }
 
 /// Arreter le moteur quand Sauge s'arrete : sinon 6 Go restent en memoire sans proprietaire.
+///
+/// ⛔ **Ce `Drop` seul ne suffit pas, et ne s'executait jamais.** A la fermeture de la derniere
+/// fenetre, Tauri termine le processus sans liberer l'etat de l'application : le moteur restait
+/// en memoire (constate le 2026-12-08 sur l'installateur de test). D'ou deux garanties de plus :
+/// `main.rs` retire le moteur sur `RunEvent::Exit` (fermeture normale), et sous Windows
+/// `lier_a_sauge` le rattache a un objet Job que le systeme ferme avec Sauge, ce qui couvre aussi
+/// le plantage et l'arret force.
 impl Drop for Moteur {
     fn drop(&mut self) {
         let _ = self.enfant.kill();
@@ -78,6 +85,54 @@ fn executable(dossier_moteur: &Path) -> PathBuf {
         "llama-server"
     };
     dossier_moteur.join(nom)
+}
+
+/// Objet Job unique de Sauge, cree au premier moteur et jamais ferme par le code : c'est Windows
+/// qui le ferme quand Sauge s'arrete, de quelque facon que ce soit, et
+/// `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` tue alors tout processus qui y est rattache.
+#[cfg(windows)]
+fn travail() -> Result<windows_sys::Win32::Foundation::HANDLE, String> {
+    use std::sync::OnceLock;
+    use windows_sys::Win32::System::JobObjects::{
+        CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JobObjectExtendedLimitInformation, SetInformationJobObject,
+    };
+    // Le pointeur n'est ni `Send` ni `Sync` : on garde l'adresse, 0 voulant dire « echec ».
+    static TRAVAIL: OnceLock<usize> = OnceLock::new();
+    let adresse = *TRAVAIL.get_or_init(|| unsafe {
+        let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+        if job.is_null() {
+            return 0;
+        }
+        let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        let pose = SetInformationJobObject(
+            job,
+            JobObjectExtendedLimitInformation,
+            (&raw const info).cast(),
+            size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+        );
+        if pose == 0 { 0 } else { job as usize }
+    });
+    if adresse == 0 {
+        return Err("Objet Job du moteur impossible a creer.".into());
+    }
+    Ok(adresse as windows_sys::Win32::Foundation::HANDLE)
+}
+
+/// Rattache le moteur a l'objet Job de Sauge : il meurt avec Sauge, meme sur un plantage.
+#[cfg(windows)]
+fn lier_a_sauge(enfant: &Child) -> Result<(), String> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::System::JobObjects::AssignProcessToJobObject;
+    let job = travail()?;
+    if unsafe { AssignProcessToJobObject(job, enfant.as_raw_handle()) } == 0 {
+        return Err(format!(
+            "Moteur non rattache a Sauge : {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    Ok(())
 }
 
 fn port_libre() -> Result<u16, String> {
@@ -174,9 +229,15 @@ impl Moteur {
             // CREATE_NO_WINDOW : pas de console noire a cote de la fenetre.
             commande.creation_flags(0x0800_0000);
         }
-        let enfant = commande
+        let mut enfant = commande
             .spawn()
             .map_err(|e| format!("Lancement du moteur : {e}"))?;
+        #[cfg(windows)]
+        if let Err(e) = lier_a_sauge(&enfant) {
+            let _ = enfant.kill();
+            let _ = enfant.wait();
+            return Err(e);
+        }
         let mut moteur = Moteur {
             enfant,
             port,
@@ -309,6 +370,48 @@ pub fn utilisateur(t: &str) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Un processus rattache par `lier_a_sauge` est dans l'objet Job, et cet objet tue ses
+    /// processus a sa fermeture. La preuve de bout en bout (arret force de Sauge, moteur qui
+    /// meurt) se fait sur l'application installee : un test ne peut pas tuer son propre processus.
+    #[cfg(windows)]
+    #[test]
+    fn le_moteur_est_lie_a_la_vie_de_sauge() {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::System::JobObjects::{
+            IsProcessInJob, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+            QueryInformationJobObject,
+        };
+        let mut enfant = Command::new("ping")
+            .args(["-n", "30", "127.0.0.1"])
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        lier_a_sauge(&enfant).unwrap();
+        let job = travail().unwrap();
+        let mut dedans = 0;
+        let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
+        let lu = unsafe {
+            IsProcessInJob(enfant.as_raw_handle(), job, &mut dedans);
+            QueryInformationJobObject(
+                job,
+                JobObjectExtendedLimitInformation,
+                (&raw mut info).cast(),
+                size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+                std::ptr::null_mut(),
+            )
+        };
+        let _ = enfant.kill();
+        let _ = enfant.wait();
+        assert_ne!(dedans, 0, "le processus n'est pas dans l'objet Job");
+        assert_ne!(lu, 0);
+        assert_ne!(
+            info.BasicLimitInformation.LimitFlags & JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+            0,
+            "l'objet Job ne tue pas ses processus a la fermeture"
+        );
+    }
 
     #[test]
     fn lit_la_carte_dans_le_journal() {

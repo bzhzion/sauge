@@ -505,6 +505,18 @@ async fn restaurer_sauvegarde(app: AppHandle, chemin: String, phrase: String) ->
 }
 
 fn main() {
+    // ⛔ Garde-fou repris d'Oyant (piege paye trois fois dans le parc) : un binaire compile par
+    // `cargo build` seul, sans `npm run tauri build`, n'a pas la fonctionnalite `custom-protocol`
+    // et charge l'interface depuis localhost au lieu des fichiers embarques. La fenetre s'ouvre
+    // sur « localhost refused to connect » et rien dans la compilation ne le signale.
+    #[cfg(not(debug_assertions))]
+    if tauri::is_dev() {
+        eprintln!("Ce binaire a ete compile sans `custom-protocol` : il chargerait l'interface");
+        eprintln!(
+            "depuis localhost. Compiler avec `npm run tauri build`, jamais `cargo build` seul."
+        );
+        std::process::exit(3);
+    }
     let connexion = sauvegarde::chemin_base()
         .and_then(|c| base::ouvrir(&c))
         .expect("La base du foyer ne s'ouvre pas");
@@ -551,6 +563,17 @@ fn main() {
             exporter_sauvegarde,
             restaurer_sauvegarde
         ])
-        .run(tauri::generate_context!())
-        .expect("Sauge n'a pas pu demarrer");
+        .build(tauri::generate_context!())
+        .expect("Sauge n'a pas pu demarrer")
+        .run(|app, evenement| {
+            // ⛔ Sans ceci, le moteur survivait a la fermeture de la fenetre : Tauri termine le
+            // processus sans liberer son etat, donc le `Drop` de `Moteur` ne s'executait pas.
+            // `try_lock` et pas `lock` : une reponse en cours tient le verrou, et attendre ici
+            // bloquerait la fermeture. Sous Windows, l'objet Job couvre ce cas (moteur.rs).
+            if let tauri::RunEvent::Exit = evenement {
+                if let Ok(mut moteur) = app.state::<Etat>().moteur.try_lock() {
+                    moteur.take();
+                }
+            }
+        });
 }
