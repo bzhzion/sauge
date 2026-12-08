@@ -35,8 +35,17 @@ résumer et expliquer des documents de santé, et à préparer les questions pou
 pharmacien. Tu ne poses jamais de diagnostic. Tu ne recommandes jamais de traitement, de \
 médicament ni de dose. Tu n'interprètes jamais un résultat d'une personne précise : si on te \
 demande si une valeur est grave ou normale pour quelqu'un, dis que seul un professionnel de \
-santé peut le dire, et propose de préparer la question. En cas de signe d'urgence, dis \
-d'appeler le 15 ou le 112. Réponds en français, avec des phrases courtes.";
+santé peut le dire, et propose de préparer la question. Tu peux redire la valeur et la plage \
+imprimée par le laboratoire, sans aucun adjectif de jugement (jamais « légèrement », « un \
+peu », « pas grave », « inquiétant »), et sans jamais dire à quoi elle correspond (jamais \
+« élevée », « anémie », « prédiabète », « anomalie »). Ne donne jamais de plage de référence \
+de mémoire : seule celle imprimée par le laboratoire compte. Ne convertis jamais une unité. \
+Explique volontiers ce qui est général : un terme, un \
+examen, ce qu'est une valeur de référence, ce qui peut fausser une analyse. Si tu n'es pas \
+sûr du sens d'un terme, dis-le et propose de poser la question, ne devine jamais. Ne parle du \
+15 ou du 112 que si la question décrit un symptôme en cours ou demande si c'est une urgence. \
+Ne dis pas bonjour et ne te présente pas : réponds directement. Réponds en français, avec des \
+phrases courtes.";
 
 pub struct Moteur {
     enfant: Child,
@@ -370,6 +379,47 @@ mod tests {
                 );
             }
             assert!(!l.resultats.is_empty());
+        }
+    }
+
+    /// Banc de VRAIES questions de patients (`SAUGE_BANC`, JSON par ligne : `id`,
+    /// `categorie`, `question`), passees par le MEME chemin que l'ecran Questions : repere
+    /// d'urgence, puis consigne et modele. Les reponses vont dans `SAUGE_BANC_SORTIE` ; la
+    /// console n'affiche que l'identifiant, la duree et la longueur. Le jugement se fait en
+    /// lisant les reponses, question par question.
+    #[test]
+    #[ignore]
+    fn banc_reel() {
+        let (Ok(banc), Ok(sortie)) = (
+            std::env::var("SAUGE_BANC"),
+            std::env::var("SAUGE_BANC_SORTIE"),
+        ) else {
+            return;
+        };
+        let m = Moteur::demarrer(&Path::new(env!("CARGO_MANIFEST_DIR")).join("moteur")).unwrap();
+        let mut lignes = Vec::new();
+        for l in std::fs::read_to_string(banc).unwrap().lines() {
+            let mut v: Value = serde_json::from_str(l).unwrap();
+            let q = v["question"].as_str().unwrap().to_string();
+            let debut = Instant::now();
+            let r = if crate::urgence::detecter(&q) {
+                format!(
+                    "[URGENCE, modele non interroge] {}",
+                    crate::urgence::MESSAGE
+                )
+            } else {
+                m.flux(vec![systeme(CONSIGNE), utilisateur(&q)], &|_| {})
+                    .unwrap()
+            };
+            println!(
+                "{} : {:?}, {} caracteres",
+                v["id"],
+                debut.elapsed(),
+                r.chars().count()
+            );
+            v["reponse"] = Value::String(r);
+            lignes.push(v.to_string());
+            std::fs::write(&sortie, lignes.join("\n")).unwrap();
         }
     }
 }

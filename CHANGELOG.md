@@ -18,6 +18,9 @@ versions par tags `vX.Y.Z`.
 - Tests réels, ignorés par défaut : téléchargement complet du modèle (`telechargement_reel`) et
   démarrage du moteur avec deux questions (`reponse_reelle`), et lecture d'un dossier de vrais
   comptes rendus (`lecture_reelle`, `SAUGE_DOCS_ESSAI`), qui n'affiche que des compteurs.
+- Bancs de vraies questions de patients, ignorés par défaut et hors du dépôt (`SAUGE_BANC`) :
+  `banc_reel_urgence` pour le repère d'urgence, `banc_reel` pour les réponses du modèle, écrites
+  dans un fichier privé (`SAUGE_BANC_SORTIE`).
 - Contrôle des contrastes WCAG 2.2 AA (`scripts/verifier-contrastes.py`) et CI Linux.
 - Base du foyer (SQLite locale) : un dossier par personne, avec consentement obligatoire
   (la personne elle-même, ou son représentant légal).
@@ -51,6 +54,10 @@ versions par tags `vX.Y.Z`.
 - Moteur en version Vulkan (carte graphique, repli automatique sur le processeur), sans
   raisonnement caché, avec une requête de préchauffage au démarrage.
 - Interface : barre latérale du foyer et onglets par personne (motif ARIA « tabs »).
+- Consigne du modèle revue sur un banc de 41 vraies questions : plus de « Bonjour, je suis
+  Sauge », plus de rappel du 15 hors urgence, aucun adjectif de jugement ni catégorie
+  (« anémie », « prédiabète ») sur une valeur de la personne, aucune plage de référence de
+  mémoire ni conversion d'unité, et des explications générales là où il refusait tout.
 
 ### Corrigé
 
@@ -73,3 +80,7 @@ versions par tags `vX.Y.Z`.
 - La feuille était décalée vers la gauche dans l'icône d'application : elle est maintenant
   centrée sur sa boîte englobante, mesurée sur le dessin.
 - Les titres de section sans valeur (« HÉMOGRAMME ») ne sont plus proposés comme résultats.
+- Le repère d'urgence ratait les formulations réelles (« douleur au niveau de la poitrine »,
+  « je n arrive pas a respirer », « idées suicidaires ») : il combine maintenant expressions,
+  racines de mots, zone du corps avec symptôme, et prise massive de comprimés. « Mal au cœur »
+  (la nausée) ne déclenche pas d'alerte.
