@@ -18,7 +18,8 @@ on:
 jobs:
   guard:
     name: Changelog a jour au tag
-    runs-on: ubuntu-latest
+    # Runners du parc : depot prive, minutes GitHub facturees. Aucun outil au-dela de git.
+    runs-on: [self-hosted, Linux, X64]
     permissions:
       contents: read
 

@@ -1,9 +1,10 @@
 # Chaine de verification, posee AVANT toute fonctionnalite (lecon d'Oyant : brancher clippy en
 # erreurs sur un projet vide coute zero, sur des milliers de lignes ecrites coute une semaine).
 #
-# ⚠️ Depot PRIVE pour l'instant : chaque minute de runner GitHub est facturee, Windows au
-# double. D'ou Linux seul ici ; Windows se verifie sur le poste de dev (`office`) jusqu'au
-# passage en public, ou la matrice d'Oyant (Linux, Windows) sera reprise telle quelle.
+# Runners du parc, pas ceux de GitHub : le depot est prive, chaque minute GitHub serait facturee.
+# Linux seul : le seul Windows du parc en ligne est `office-windows`, poste de travail de painteau,
+# sur lequel une CI ne modifie rien (admin/docs/github-runners.md). Windows se verifie a la main
+# sur `office`.
 name: CI
 
 on:
@@ -23,7 +24,9 @@ env:
 jobs:
   linux:
     name: linux
-    runs-on: ubuntu-latest
+    # `fugu` (dedie, sudo, Rust, dependances Tauri) : `olivmama94` n'a que 3,8 Gio de RAM, trop
+    # peu pour compiler Tauri, et `monminilab` n'est plus enregistre.
+    runs-on: [self-hosted, Linux, X64, fugu]
     permissions:
       contents: read
     steps:
@@ -31,10 +34,12 @@ jobs:
         with:
           fetch-depth: 0
 
+      # Attendre le verrou apt : un job annule par `cancel-in-progress` peut laisser son apt-get
+      # tourner sous sudo sur le runner (admin/docs/github-runners.md).
       - name: Dependances systeme de Tauri
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+          sudo apt-get -o DPkg::Lock::Timeout=300 update
+          sudo apt-get -o DPkg::Lock::Timeout=300 install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
 
       - uses: actions/setup-node@v5
         with:
@@ -54,12 +59,13 @@ jobs:
         run: python3 scripts/corpus-medlineplus.py verifier
 
       # fontTools epingle : une autre version peut arrondir les traces du nom autrement, et le
-      # controle echouerait sans ecart reel. Environnement isole, rien sur le Python du systeme.
+      # controle echouerait sans ecart reel. Environnement isole dans le dossier temporaire du
+      # job (le runner garde `/tmp` d'un job a l'autre), rien sur le Python du systeme.
       - name: Logo (SVG identiques au generateur)
         run: |
-          python3 -m venv /tmp/logo
-          /tmp/logo/bin/pip install --quiet fonttools==4.66.1 brotli
-          /tmp/logo/bin/python brand/build/generer.py --verifier
+          python3 -m venv "$RUNNER_TEMP/logo"
+          "$RUNNER_TEMP/logo/bin/pip" install --quiet fonttools==4.66.1 brotli
+          "$RUNNER_TEMP/logo/bin/python" brand/build/generer.py --verifier
 
       - name: Moteur embarque
         run: python3 scripts/preparer-moteur.py linux
