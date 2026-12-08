@@ -83,7 +83,7 @@ versions par tags `vX.Y.Z`.
 
 - Le moteur restait en mémoire (environ 6 Go) après la fermeture de Sauge : il est arrêté à la
   sortie, et sous Windows rattaché à un objet Job qui le tue aussi sur un plantage ou un arrêt
-  forcé de Sauge.
+  forcé de Sauge. Sous Linux, seul l'arrêt à la sortie existe pour l'instant.
 - Sur un Windows neuf, ni le moteur ni l'application ne démarraient : le runtime Visual C++
   (`msvcp140`, `vcruntime140`) n'était pas livré. Il l'est, à côté de chacun.
 - La construction de l'installateur échouait : `@tauri-apps/api` avait glissé en 2.13, la crate

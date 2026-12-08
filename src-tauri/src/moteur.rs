@@ -229,6 +229,8 @@ impl Moteur {
             // CREATE_NO_WINDOW : pas de console noire a cote de la fenetre.
             commande.creation_flags(0x0800_0000);
         }
+        // `mut` ne sert qu'au rattachement Windows ci-dessous.
+        #[cfg_attr(not(windows), allow(unused_mut))]
         let mut enfant = commande
             .spawn()
             .map_err(|e| format!("Lancement du moteur : {e}"))?;
