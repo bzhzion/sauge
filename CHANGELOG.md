@@ -99,6 +99,15 @@ versions par tags `vX.Y.Z`.
   (`msvcp140`, `vcruntime140`) n'était pas livré. Il l'est, à côté de chacun.
 - La construction de l'installateur échouait : `@tauri-apps/api` avait glissé en 2.13, la crate
   `tauri` est en 2.11. Le paquet npm est épinglé sur la version de la crate.
+- Avec la base complète (1 130 fiches), un mot fréquent ne trouvait plus rien : « diabète »
+  nomme 15 fiches et était ignoré. Une fiche dont la question donne un nom en entier (titre ou
+  nom de recherche) passe désormais en tête, la plus précise d'abord : « diabète » amène
+  « Diabète », « cancer du sein » amène « Cancer du sein », « crise cardiaque » l'infarctus.
+  Un mot fréquent ou générique ne cherche toujours pas seul.
+- « Cœur », « œdème » et « œsophage » ne trouvaient aucune fiche : la question perdait la
+  ligature « œ », que l'index garde.
+- « J'ai » amenait une fiche dont le titre contient « ai-je » : les formes d'« avoir » et
+  d'« être » sont des mots vides.
 
 - Une valeur d'analyse n'est jamais convertie d'unité : la valeur, l'unité et les références
   restent celles du laboratoire (5,8 mmol/L s'affichait « 1,045 g/L »).

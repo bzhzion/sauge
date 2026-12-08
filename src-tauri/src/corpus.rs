@@ -15,7 +15,8 @@
 //!
 //! On cherche sur les NOMS (titre, autres noms, abreviations des laboratoires francais), jamais
 //! dans le corps des fiches : « taux » ou « sang » y sont partout et ameneraient des fiches sans
-//! rapport. Un mot qui nomme trop de fiches ne compte pas non plus.
+//! rapport. Un mot qui nomme trop de fiches ne cherche pas au hasard : il ne garde que les
+//! fiches dont la question nomme le titre en entier (`chercher_dans`).
 
 use rusqlite::{Connection, MAIN_DB, OpenFlags};
 use serde::Serialize;
@@ -36,76 +37,25 @@ const SOCLE: &[u8] = include_bytes!("../corpus/socle.sqlite");
 /// Fiches donnees au modele pour une question : assez pour un bilan qui cite deux examens, pas
 /// au point de remplir le contexte (une fiche fait jusqu'a 600 jetons).
 pub const FICHES_MAX: usize = 3;
-/// Un mot qui nomme plus de fiches que cela est generique (« sang », « urines », « dosage »).
+/// Un mot qui nomme plus de fiches que cela est frequent (« sang », « dosage », « diabète ») :
+/// il ne garde que les fiches dont il nomme le titre en entier.
 const FREQUENCE_MAX: i64 = 6;
 
 /// Mots sans valeur pour designer un examen, retires avant la recherche.
 const VIDES: &[&str] = &[
-    "a",
-    "au",
-    "aux",
-    "avec",
-    "c",
-    "ca",
-    "ce",
-    "ces",
-    "cette",
-    "comment",
-    "d",
-    "dans",
-    "de",
-    "des",
-    "dire",
-    "du",
-    "elle",
-    "en",
-    "est",
-    "et",
-    "fait",
-    "faire",
-    "il",
-    "j",
-    "je",
-    "l",
-    "la",
-    "le",
-    "les",
-    "ma",
-    "me",
-    "mes",
-    "mon",
-    "n",
-    "ne",
-    "on",
-    "ou",
-    "par",
-    "pas",
-    "plus",
-    "pour",
-    "pourquoi",
-    "prise",
-    "qu",
-    "que",
-    "quel",
-    "quelle",
-    "quels",
-    "qui",
-    "quoi",
-    "s",
-    "sa",
-    "se",
-    "ses",
-    "son",
-    "sur",
-    "t",
-    "temps",
-    "tres",
-    "un",
-    "une",
-    "veut",
-    "vos",
-    "votre",
-    "y",
+    "a", "ai", "as", "au", "aux", "avec", "avez", "avoir", "c", "ca", "ce", "ces", "cette",
+    "comment", "d", "dans", "de", "des", "dire", "du", "elle", "en", "es", "est", "et", "etes",
+    "fait", "faire", "il", "j", "je", "l", "la", "le", "les", "ma", "me", "mes", "mon", "n", "ne",
+    "on", "ont", "ou", "par", "pas", "plus", "pour", "pourquoi", "prise", "qu", "que", "quel",
+    "quelle", "quels", "qui", "quoi", "s", "sa", "se", "ses", "son", "sont", "suis", "sur", "t",
+    "temps", "tres", "un", "une", "veut", "vos", "votre", "y",
+    // Unites recopiees d'un compte rendu : « mg » trouvait le magnesium (Mg).
+    "dl", "mg", "ml", "mm", "mmol", "mui", "ng", "pg", "pmol", "ui", "ul", "umol",
+];
+
+/// Mots generiques : ils ne cherchent pas seuls, mais comptent quand la question nomme un titre
+/// en entier (« cancer du sein » nomme la fiche « Cancer du sein »).
+const GENERIQUES: &[&str] = &[
     // Mots des titres qui ne nomment aucun examen (banc du 2026-12-08 : « taux » amenait la
     // ferritine, « savoir » une fiche generale, « cancer » le CA 19-9).
     "analyse",
@@ -121,19 +71,6 @@ const VIDES: &[&str] = &[
     "test",
     "total",
     "type",
-    // Unites recopiees d'un compte rendu : « mg » trouvait le magnesium (Mg).
-    "dl",
-    "mg",
-    "ml",
-    "mm",
-    "mmol",
-    "mui",
-    "ng",
-    "pg",
-    "pmol",
-    "ui",
-    "ul",
-    "umol",
 ];
 
 /// Une fiche lue pour une question, et ce que l'ecran en affiche.
@@ -255,29 +192,31 @@ pub fn etat() -> Etat {
 
 /// Un motif FTS5 par mot de la question (sans accents ni mots vides) : le mot EXACT, au
 /// singulier ou au pluriel. ⚠️ Pas de recherche par prefixe : « dire » trouvait « directe »
-/// (bilirubine) et « temp » le « temps de Quick ».
-fn motifs(question: &str) -> Vec<String> {
-    let mut vus = Vec::new();
+/// (bilirubine) et « temp » le « temps de Quick ». Rend aussi si le mot est generique : il ne
+/// sert alors qu'a trouver un nom que la question donne en entier.
+fn motifs(question: &str) -> Vec<(String, bool)> {
+    let mut vus: Vec<(String, bool)> = Vec::new();
     for m in crate::urgence::mots(question) {
-        // Une lettre seule (« i » trouvait la troponine I) ou un nombre (« 9 », le CA 19-9) ne
-        // nomme pas un examen : les valeurs de la personne ne servent pas a chercher.
-        if VIDES.contains(&m.as_str())
-            || m.chars().count() < 2
-            || m.chars().all(|c| c.is_ascii_digit())
-        {
+        // Un nombre (« 9 », le CA 19-9) ne cherche pas : les valeurs de la personne ne servent
+        // pas a chercher. Une lettre seule non plus (« i » trouvait la troponine I).
+        if m.chars().all(|c| c.is_ascii_digit()) || m.chars().count() < 2 {
             continue;
         }
-        let singulier = if m.chars().count() > 3 && (m.ends_with('s') || m.ends_with('x')) {
-            m[..m.len() - 1].to_string()
-        } else {
-            m.clone()
+        let Some(singulier) = mot_de_nom(&m) else {
+            continue;
         };
-        if VIDES.contains(&singulier.as_str()) {
-            continue;
-        }
+        let generique =
+            GENERIQUES.contains(&m.as_str()) || GENERIQUES.contains(&singulier.as_str());
         let mut formes = vec![singulier.clone(), format!("{singulier}s")];
         if !formes.contains(&m) {
             formes.push(m);
+        }
+        // `mots` ecrit « œ » en « oe », mais l'index garde « œ » (ce n'est pas un accent pour
+        // FTS5) : sans la forme liee, « cœur », « œdème » et « œsophage » ne trouvaient rien.
+        for f in formes.clone() {
+            if f.contains("oe") {
+                formes.push(f.replace("oe", "\u{153}"));
+            }
         }
         let motif = format!(
             "({})",
@@ -287,58 +226,138 @@ fn motifs(question: &str) -> Vec<String> {
                 .collect::<Vec<_>>()
                 .join(" OR ")
         );
-        if !vus.contains(&motif) {
-            vus.push(motif);
+        if !vus.iter().any(|v| v.0 == motif) {
+            vus.push((motif, generique));
         }
     }
     vus
 }
 
+/// Un mot ramene a sa forme de nom (singulier), ou rien si c'est un mot grammatical. Nombres et
+/// lettres seules restent : « Diabète de type 1 » et « Diabète de type I » ne sont pas nommes
+/// par « diabète de type 2 ».
+fn mot_de_nom(m: &str) -> Option<String> {
+    if m.chars().all(|c| c.is_ascii_digit()) {
+        return Some(m.to_string());
+    }
+    if VIDES.contains(&m) {
+        return None;
+    }
+    let singulier = if m.chars().count() > 3 && (m.ends_with('s') || m.ends_with('x')) {
+        m[..m.len() - 1].to_string()
+    } else {
+        m.to_string()
+    };
+    (!VIDES.contains(&singulier.as_str())).then_some(singulier)
+}
+
+fn mots_de_nom(texte: &str) -> Vec<String> {
+    crate::urgence::mots(texte)
+        .iter()
+        .filter_map(|m| mot_de_nom(m))
+        .collect()
+}
+
 /// Fiches dont un nom figure dans la question, les plus pertinentes d'abord.
 pub fn chercher(question: &str) -> Vec<Fiche> {
     let garde = base();
-    let c = &garde.as_ref().expect("corpus").c;
-    let utiles: Vec<String> = motifs(question)
-        .into_iter()
-        .filter(|motif| {
-            let n: i64 = c
-                .query_row(
-                    "SELECT count(*) FROM noms WHERE noms MATCH ?1",
-                    [motif],
-                    |r| r.get(0),
-                )
-                .unwrap_or(i64::MAX);
-            n > 0 && n <= FREQUENCE_MAX
-        })
-        .collect();
-    if utiles.is_empty() {
-        return Vec::new();
+    chercher_dans(&garde.as_ref().expect("corpus").c, question)
+}
+
+/// Recherche dans une base ouverte, en deux temps.
+///
+/// 1. Les fiches dont la question donne un NOM EN ENTIER (le titre, ou un des noms de
+///    recherche) passent en tete, la plus precise d'abord : « diabète » amene la fiche
+///    « Diabète » et pas « Diabète insipide », « cancer du sein » la fiche « Cancer du sein ».
+/// 2. Puis les mots rares (au plus `FREQUENCE_MAX` fiches) cherchent dans tous les noms. Un mot
+///    frequent (« sang », « dosage ») ou generique (« cancer ») ne cherche pas seul.
+///
+/// Sans le premier temps, avec la base complete (1 130 fiches), « diabète » (15 fiches) ne
+/// trouvait plus rien.
+pub(crate) fn chercher_dans(c: &Connection, question: &str) -> Vec<Fiche> {
+    let question_mots = mots_de_nom(question);
+    let mut rares = Vec::new();
+    // (mots du nom donne, longueur du titre, fiche)
+    let mut nommees: Vec<(usize, usize, i64)> = Vec::new();
+    let mut req_noms = c
+        .prepare("SELECT rowid, titre, termes FROM noms WHERE noms MATCH ?1")
+        .expect("requete");
+    for (motif, generique) in motifs(question) {
+        let mut n = 0;
+        let trouves = req_noms
+            .query_map([&motif], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            })
+            .expect("noms");
+        for (id, titre, termes) in trouves.filter_map(Result::ok) {
+            n += 1;
+            let donne = std::iter::once(titre.as_str())
+                .chain(termes.split(';'))
+                .map(mots_de_nom)
+                // Un nom fait de nombres seuls (« CA 19-9 », « ca » etant un mot vide) n'est
+                // pas donne par les valeurs de la personne.
+                .filter(|mots| {
+                    mots.iter().any(|m| !m.chars().all(|c| c.is_ascii_digit()))
+                        && mots.iter().all(|m| question_mots.contains(m))
+                })
+                .map(|mots| mots.len())
+                .max();
+            if let Some(longueur) = donne {
+                match nommees.iter_mut().find(|x| x.2 == id) {
+                    Some(x) => x.0 = x.0.max(longueur),
+                    None => nommees.push((longueur, titre.chars().count(), id)),
+                }
+            }
+        }
+        if !generique && n > 0 && n <= FREQUENCE_MAX {
+            rares.push(motif);
+        }
     }
+    // Le nom le plus long d'abord (le plus precis), puis le titre le plus court.
+    nommees.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    let mut ids: Vec<i64> = nommees.into_iter().map(|n| n.2).collect();
+    if !rares.is_empty() {
+        let mut req = c
+            .prepare("SELECT rowid FROM noms WHERE noms MATCH ?1 ORDER BY bm25(noms) LIMIT ?2")
+            .expect("requete");
+        let trouves = req
+            .query_map(
+                rusqlite::params![rares.join(" OR "), FICHES_MAX as i64],
+                |r| r.get::<_, i64>(0),
+            )
+            .expect("recherche");
+        for id in trouves.filter_map(Result::ok) {
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+    }
+    ids.truncate(FICHES_MAX);
     let mut req = c
         .prepare(
             "SELECT f.cle, s.citation, f.titre, f.url, f.mise_a_jour, f.texte \
-             FROM (SELECT rowid, bm25(noms) AS rang FROM noms WHERE noms MATCH ?1 \
-                   ORDER BY rang LIMIT ?2) n \
-             JOIN fiches f ON f.id = n.rowid JOIN sources s ON s.id = f.source \
-             ORDER BY n.rang",
+             FROM fiches f JOIN sources s ON s.id = f.source WHERE f.id = ?1",
         )
         .expect("requete");
-    req.query_map(
-        rusqlite::params![utiles.join(" OR "), FICHES_MAX as i64],
-        |r| {
-            Ok(Fiche {
-                cle: r.get(0)?,
-                citation: r.get(1)?,
-                titre: r.get(2)?,
-                url: r.get(3)?,
-                mise_a_jour: r.get(4)?,
-                texte: r.get(5)?,
+    ids.into_iter()
+        .filter_map(|id| {
+            req.query_row([id], |r| {
+                Ok(Fiche {
+                    cle: r.get(0)?,
+                    citation: r.get(1)?,
+                    titre: r.get(2)?,
+                    url: r.get(3)?,
+                    mise_a_jour: r.get(4)?,
+                    texte: r.get(5)?,
+                })
             })
-        },
-    )
-    .expect("recherche")
-    .filter_map(Result::ok)
-    .collect()
+            .ok()
+        })
+        .collect()
 }
 
 /// Consigne et question telles qu'envoyees au modele, et les sources a afficher. Seul chemin
@@ -389,6 +408,115 @@ mod tests {
 
     fn cles(q: &str) -> Vec<String> {
         chercher(q).into_iter().map(|f| f.cle).collect()
+    }
+
+    /// Base de meme schema que `sauge-corpus` (`base.py`), avec les fiches donnees
+    /// (cle, titre, termes).
+    fn base_de_test(fiches: &[(&str, &str, &str)]) -> Connection {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(
+            "CREATE TABLE sources (id TEXT PRIMARY KEY, nom TEXT, citation TEXT, licence TEXT, \
+             url TEXT); \
+             CREATE TABLE fiches (id INTEGER PRIMARY KEY, source TEXT, cle TEXT, titre TEXT, \
+             url TEXT, mise_a_jour TEXT, texte TEXT); \
+             CREATE VIRTUAL TABLE noms USING fts5(titre, termes, \
+             tokenize = 'unicode61 remove_diacritics 2'); \
+             INSERT INTO sources VALUES ('s', 's', 's', 's', 's');",
+        )
+        .unwrap();
+        for (i, (cle, titre, termes)) in fiches.iter().enumerate() {
+            c.execute(
+                "INSERT INTO fiches VALUES (?1, 's', ?2, ?3, '', '', '')",
+                rusqlite::params![i as i64 + 1, cle, titre],
+            )
+            .unwrap();
+            c.execute(
+                "INSERT INTO noms(rowid, titre, termes) VALUES (?1, ?2, ?3)",
+                rusqlite::params![i as i64 + 1, titre, termes],
+            )
+            .unwrap();
+        }
+        c
+    }
+
+    fn cles_dans(c: &Connection, q: &str) -> Vec<String> {
+        chercher_dans(c, q).into_iter().map(|f| f.cle).collect()
+    }
+
+    /// Base complete du 2026-12-08 : « diabète » nommait 15 fiches et ne trouvait plus rien.
+    #[test]
+    fn un_mot_frequent_trouve_la_fiche_dont_il_nomme_le_titre() {
+        let mut fiches = vec![
+            ("diabete", "Diabète", ""),
+            ("diabete-1", "Diabète de type 1", ""),
+            ("diabete-2", "Diabète de type 2", ""),
+            ("insipide", "Diabète insipide", ""),
+            ("juvenile", "Diabète juvénile", "Diabète de type I"),
+            // « j'ai » ne doit pas amener « ai-je ».
+            ("exercice", "De combien d'exercice ai-je besoin ?", ""),
+        ];
+        let autres: Vec<String> = (0..8).map(|i| format!("autre-{i}")).collect();
+        for a in &autres {
+            fiches.push((a, "Sujet voisin", "suivi du diabète ; dosage du sucre"));
+        }
+        let c = base_de_test(&fiches);
+        assert_eq!(cles_dans(&c, "J'ai du diabète, c'est quoi ?"), ["diabete"]);
+        assert_eq!(cles_dans(&c, "DIABETES"), ["diabete"]);
+        // La fiche la plus precise d'abord ; « type 1 » et « type I » ne sont pas nommes par
+        // « type 2 ».
+        assert_eq!(cles_dans(&c, "diabète de type 2"), ["diabete-2", "diabete"]);
+        // Un mot frequent qui ne nomme aucun titre en entier n'amene toujours rien.
+        assert!(cles_dans(&c, "que veut dire mon dosage ?").is_empty());
+    }
+
+    #[test]
+    fn des_nombres_seuls_ne_nomment_rien() {
+        // « ca » est un mot vide : le nom « CA 19-9 » se reduit a « 19 9 », que les valeurs de
+        // la personne ne doivent pas donner.
+        let c = base_de_test(&[("ca", "Taux de marqueur", "CA 19-9")]);
+        assert!(cles_dans(&c, "mon taux est a 19,9").is_empty());
+    }
+
+    #[test]
+    fn la_ligature_oe_ne_compte_pas() {
+        let c = base_de_test(&[("coeur", "Maladies du cœur", ""), ("oedeme", "Œdème", "")]);
+        assert_eq!(cles_dans(&c, "le coeur"), ["coeur"]);
+        assert_eq!(cles_dans(&c, "le cœur"), ["coeur"]);
+        assert_eq!(cles_dans(&c, "oedeme"), ["oedeme"]);
+    }
+
+    /// Fiches trouvees dans une base complete (`SAUGE_BASE`) pour quelques questions.
+    #[test]
+    #[ignore]
+    fn base_complete() {
+        let Ok(chemin) = std::env::var("SAUGE_BASE") else {
+            return;
+        };
+        let c = Connection::open(chemin).unwrap();
+        for q in [
+            "diabète",
+            "j'ai du diabète de type 2",
+            "j'ai fait une prise de sang, que veut dire mon dosage ?",
+            "crise cardiaque",
+            "cancer du sein",
+            "œdème des jambes",
+            "maladie du coeur",
+            "grossesse",
+            "mal de dos",
+            "que veut dire NFS sur mon analyse ?",
+            "c'est quoi la TSH",
+            "cholestérol",
+            "douleur",
+            "quel temps fera-t-il demain",
+        ] {
+            println!(
+                "{q} : {:?}",
+                chercher_dans(&c, q)
+                    .into_iter()
+                    .map(|f| f.titre)
+                    .collect::<Vec<_>>()
+            );
+        }
     }
 
     #[test]
