@@ -37,8 +37,17 @@ versions par tags `vX.Y.Z`.
 - Sauvegarde chiffrée de tout le foyer (age, phrase d'au moins 12 caractères), vérifiée par
   relecture avant d'être déclarée faite, et restauration qui garde l'état précédent à côté.
 
+- Identité visuelle : logo (feuille de sauge dont la nervure est une courbe de suivi), coupe
+  petite taille, versions inverse et une couleur, compositions horizontale et empilée, icône
+  d'application et favicon. Tout est produit par `brand/build/generer.py`, contrôlé en CI.
+- Police Nunito embarquée (OFL), sans chargement depuis Internet.
+
 ### Modifié
 
+- Icônes de l'application refaites depuis le logo, avec la coupe petite taille à 48 px et moins.
+- Bandeau : logo et nom en Nunito.
+- Le contrôle des contrastes couvre aussi les couleurs du logo et signale toute dérive entre le
+  logo et l'interface.
 - Moteur en version Vulkan (carte graphique, repli automatique sur le processeur), sans
   raisonnement caché, avec une requête de préchauffage au démarrage.
 - Interface : barre latérale du foyer et onglets par personne (motif ARIA « tabs »).

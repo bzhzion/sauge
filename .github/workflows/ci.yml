@@ -49,6 +49,14 @@ jobs:
       - name: Contrastes (WCAG 2.2 AA)
         run: python3 scripts/verifier-contrastes.py
 
+      # fontTools epingle : une autre version peut arrondir les traces du nom autrement, et le
+      # controle echouerait sans ecart reel. Environnement isole, rien sur le Python du systeme.
+      - name: Logo (SVG identiques au generateur)
+        run: |
+          python3 -m venv /tmp/logo
+          /tmp/logo/bin/pip install --quiet fonttools==4.66.1 brotli
+          /tmp/logo/bin/python brand/build/generer.py --verifier
+
       - name: Moteur embarque
         run: python3 scripts/preparer-moteur.py linux
 
