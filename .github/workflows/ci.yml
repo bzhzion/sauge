@@ -55,13 +55,17 @@ jobs:
         run: python3 scripts/verifier-contrastes.py
 
       # fontTools epingle : une autre version peut arrondir les traces du nom autrement, et le
-      # controle echouerait sans ecart reel. Environnement isole dans le dossier temporaire du
-      # job (le runner garde `/tmp` d'un job a l'autre), rien sur le Python du systeme.
+      # controle echouerait sans ecart reel. Environnement isole, rien sur le Python du systeme.
+      # ⛔ Dossier NEUF a chaque job : sur `fugu`, ni `/tmp` ni `$RUNNER_TEMP` ne sont vides
+      # entre deux jobs, et `venv` sur le dossier d'un job precedent laissait un environnement
+      # sans pip (2026-12-08).
       - name: Logo (SVG identiques au generateur)
         run: |
-          python3 -m venv "$RUNNER_TEMP/logo"
-          "$RUNNER_TEMP/logo/bin/pip" install --quiet fonttools==4.66.1 brotli
-          "$RUNNER_TEMP/logo/bin/python" brand/build/generer.py --verifier
+          v=$(mktemp -d -p "$RUNNER_TEMP" logo.XXXXXX)
+          trap 'rm -rf "$v"' EXIT
+          python3 -m venv "$v"
+          "$v/bin/python" -m pip install --quiet fonttools==4.66.1 brotli
+          "$v/bin/python" brand/build/generer.py --verifier
 
       - name: Moteur embarque
         run: python3 scripts/preparer-moteur.py linux
