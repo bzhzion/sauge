@@ -404,7 +404,9 @@ mod tests {
     #[test]
     fn les_reprises_sont_bornees_a_cinq_essais() {
         let arret = AtomicBool::new(false);
-        let echecs = (0..10).map(|i| Err(Echec::Passager(format!("e{i}")))).collect();
+        let echecs = (0..10)
+            .map(|i| Err(Echec::Passager(format!("e{i}"))))
+            .collect();
         let (r, appels) = compter(echecs, &arret);
         assert_eq!(appels, 5);
         assert_eq!(r.unwrap_err(), "e4");

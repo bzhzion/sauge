@@ -115,6 +115,10 @@ jobs:
     # glibc plus recente et refuserait de demarrer sur Debian 12. Meme image que les paquets
     # eprouves a la main le 2026-12-09 (installes et lances dans un `debian:bookworm` vierge).
     container: node:22-bookworm
+    # ⚠️ Dans un conteneur, le shell par defaut de GitHub est `sh`, sans `pipefail`.
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v7
         with:

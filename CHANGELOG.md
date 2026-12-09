@@ -10,6 +10,7 @@ versions par tags `vX.Y.Z`.
 - Publication sur tag : installateur Windows signé, `.deb` et AppImage construits sous Debian 12,
   release GitHub, dépôt apt (`sauge`) et `dl.breizhzion.com/sauge/` (nom fixe, copie versionnée
   de l'installateur, `latest.json`), chaque URL publique relue et comparée à l'artefact.
+  Éprouvée par un déclenchement manuel avant le premier tag.
 - Licence BZ-1.1, politique de confidentialité (`PRIVACY.md`) écrite d'après le code.
 - Squelette de l'application de bureau (Tauri 2, Rust), sur la recette d'Oyant desktop.
 - Acceptation des conditions HAI-DEF de Google avant le premier téléchargement du modèle.
