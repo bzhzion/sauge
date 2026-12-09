@@ -160,8 +160,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p diffusion
-          deb=$(find src-tauri/target/release/bundle/deb -name '*.deb')
-          appimage=$(find src-tauri/target/release/bundle/appimage -name '*.AppImage')
+          deb=$(find src-tauri/target/release/bundle/deb -maxdepth 1 -name '*.deb')
+          appimage=$(find src-tauri/target/release/bundle/appimage -maxdepth 1 -name '*.AppImage')
           [ "$(echo "$deb" | grep -c .)" = 1 ] || { echo "::error::un .deb attendu : $deb"; exit 1; }
           [ "$(echo "$appimage" | grep -c .)" = 1 ] || { echo "::error::une AppImage attendue : $appimage"; exit 1; }
           dpkg-deb --info "$deb" | grep -E 'Package|Version|Depends'
