@@ -254,9 +254,9 @@ jobs:
           set -euo pipefail
           version="${GITHUB_REF_NAME#v}"
           r2="https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
-          setup=$(find diffusion -name '*-setup.exe' | head -1)
-          deb=$(find diffusion -name '*.deb' | head -1)
-          appimage=$(find diffusion -name '*.AppImage' | head -1)
+          setup=$(find diffusion -name '*-setup.exe' -print -quit)
+          deb=$(find diffusion -name '*.deb' -print -quit)
+          appimage=$(find diffusion -name '*.AppImage' -print -quit)
           for f in "$setup" "$deb" "$appimage"; do
             [ -n "$f" ] || { echo "::error::un artefact attendu manque"; exit 1; }
           done
@@ -331,5 +331,7 @@ jobs:
           verifier "$(find diffusion -name '*-setup.exe')" "$BASE/Sauge-Setup-x64-$version.exe"
           verifier "$(find diffusion -name '*.deb')" "$BASE/Sauge-Linux-x64.deb"
           verifier "$(find diffusion -name '*.AppImage')" "$BASE/Sauge-Linux-x64.AppImage"
-          curl -fsSL "$BASE/latest.json?v=$GITHUB_RUN_ID" | grep -q "\"version\": \"$version\"" \
+          # Lu d'abord : `curl | grep -q` sous `pipefail` peut echouer quand grep trouve.
+          manifeste=$(curl -fsSL -A "sauge-release" "$BASE/latest.json?v=$GITHUB_RUN_ID")
+          grep -q "\"version\": \"$version\"" <<< "$manifeste" \
             || { echo "::error::latest.json ne porte pas $version"; exit 1; }

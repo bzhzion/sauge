@@ -5,6 +5,8 @@ versions par tags `vX.Y.Z`.
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-09
+
 ### Ajouté
 
 - Publication sur tag : installateur Windows signé, `.deb` et AppImage construits sous Debian 12,
