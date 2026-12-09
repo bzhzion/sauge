@@ -158,70 +158,15 @@ pub fn telecharger(
         .map_err(|e| format!("Dossier des modeles : {e}"))?;
     let temporaire = partiel(&destination);
 
-    let mut deja = fs::metadata(&temporaire).map(|m| m.len()).unwrap_or(0);
-    if deja > f.taille {
-        // Plus gros que prevu : rien a reprendre, on repart de zero.
-        fs::remove_file(&temporaire).ok();
-        deja = 0;
-    }
-
-    if deja < f.taille {
-        // ⚠️ Delai de LECTURE (60 s sans un octet) et pas delai global : 5 Go sur une ligne
-        // lente prennent des heures, et un delai global couperait un telechargement sain.
-        let agent = ureq::AgentBuilder::new()
-            .timeout_connect(Duration::from_secs(30))
-            .timeout_read(Duration::from_secs(60))
-            .build();
-        let mut requete = agent.get(&f.url());
-        if deja > 0 {
-            requete = requete.set("Range", &format!("bytes={deja}-"));
-        }
-        let reponse = requete
-            .call()
-            .map_err(|e| format!("Telechargement de {} : {e}", f.fichier))?;
-
-        // 200 au lieu de 206 : le serveur ignore la reprise et renvoie tout. Repartir de zero,
-        // sinon le debut du fichier serait ecrit deux fois.
-        let reprise = reponse.status() == 206;
-        if !reprise {
-            deja = 0;
-        }
-        let mut sortie = OpenOptions::new()
-            .create(true)
-            .write(true)
-            .append(reprise)
-            .truncate(!reprise)
-            .open(&temporaire)
-            .map_err(|e| format!("Ecriture : {e}"))?;
-
-        let mut lecteur = reponse.into_reader();
-        let mut tampon = vec![0u8; 1 << 16];
-        let mut dernier = Instant::now();
-        loop {
-            if arret.load(Ordering::Relaxed) {
-                return Err("Telechargement interrompu.".into());
-            }
-            let n = lecteur
-                .read(&mut tampon)
-                .map_err(|e| format!("Reception : {e}"))?;
-            if n == 0 {
-                break;
-            }
-            sortie
-                .write_all(&tampon[..n])
-                .map_err(|e| format!("Ecriture : {e}"))?;
-            deja += n as u64;
-            if dernier.elapsed() >= Duration::from_millis(100) {
-                progres(Progression {
-                    identifiant: f.identifiant.into(),
-                    recu: deja,
-                    taille: f.taille,
-                });
-                dernier = Instant::now();
-            }
-        }
-        sortie.flush().map_err(|e| format!("Ecriture : {e}"))?;
-    }
+    // ⛔ Une erreur reseau passagere ne fait pas echouer 6 Go : un resolveur DNS qui rate une
+    // fois (relais Tailscale, 2026-12-09) suffisait a tout arreter. On reprend depuis le
+    // `.partiel`, avec une attente qui double.
+    avec_reprises(
+        || recevoir(f, &temporaire, arret, progres),
+        arret,
+        Duration::from_secs(2),
+    )?;
+    let deja = fs::metadata(&temporaire).map(|m| m.len()).unwrap_or(0);
 
     progres(Progression {
         identifiant: f.identifiant.into(),
@@ -240,6 +185,139 @@ pub fn telecharger(
     fs::rename(&temporaire, &destination).map_err(|e| format!("Renommage : {e}"))?;
     fs::write(marqueur(&destination), f.empreinte).map_err(|e| format!("Marqueur : {e}"))?;
     ecrire_mentions()?;
+    Ok(())
+}
+
+/// Nombre total d'essais d'un telechargement avant d'abandonner.
+const TENTATIVES: u32 = 5;
+
+pub(crate) enum Echec {
+    /// Reseau, DNS, coupure en cours de route, 429 ou 5xx : on retente.
+    Passager(String),
+    /// Ecriture sur le disque, 4xx, arret demande : retenter ne changerait rien.
+    Definitif(String),
+}
+
+fn passager(e: &ureq::Error) -> bool {
+    match e {
+        ureq::Error::Transport(_) => true,
+        ureq::Error::Status(code, _) => *code == 429 || *code >= 500,
+    }
+}
+
+/// Appelle `essayer` jusqu'a `TENTATIVES` fois tant que l'echec est passager, en attendant
+/// `attente` puis le double a chaque fois. L'arret demande est surveille pendant l'attente.
+pub(crate) fn avec_reprises(
+    mut essayer: impl FnMut() -> Result<(), Echec>,
+    arret: &AtomicBool,
+    mut attente: Duration,
+) -> Result<(), String> {
+    for essai in 1..=TENTATIVES {
+        match essayer() {
+            Ok(()) => return Ok(()),
+            Err(Echec::Passager(m)) if essai < TENTATIVES => {
+                eprintln!("Telechargement, essai {essai} sur {TENTATIVES} : {m}");
+                let fin = Instant::now() + attente;
+                while Instant::now() < fin {
+                    if arret.load(Ordering::Relaxed) {
+                        return Err("Telechargement interrompu.".into());
+                    }
+                    std::thread::sleep(Duration::from_millis(50).min(attente));
+                }
+                attente *= 2;
+            }
+            Err(Echec::Passager(m)) | Err(Echec::Definitif(m)) => return Err(m),
+        }
+    }
+    unreachable!("la derniere tentative rend toujours")
+}
+
+/// Un essai : reprend ou recommence le `.partiel` jusqu'a la taille attendue.
+fn recevoir(
+    f: &Fichier,
+    temporaire: &Path,
+    arret: &AtomicBool,
+    progres: &dyn Fn(Progression),
+) -> Result<(), Echec> {
+    let mut deja = fs::metadata(temporaire).map(|m| m.len()).unwrap_or(0);
+    if deja > f.taille {
+        // Plus gros que prevu : rien a reprendre, on repart de zero.
+        fs::remove_file(temporaire).ok();
+        deja = 0;
+    }
+
+    if deja < f.taille {
+        // ⚠️ Delai de LECTURE (60 s sans un octet) et pas delai global : 5 Go sur une ligne
+        // lente prennent des heures, et un delai global couperait un telechargement sain.
+        let agent = ureq::AgentBuilder::new()
+            .timeout_connect(Duration::from_secs(30))
+            .timeout_read(Duration::from_secs(60))
+            .build();
+        let mut requete = agent.get(&f.url());
+        if deja > 0 {
+            requete = requete.set("Range", &format!("bytes={deja}-"));
+        }
+        let reponse = requete.call().map_err(|e| {
+            let m = format!("Telechargement de {} : {e}", f.fichier);
+            if passager(&e) {
+                Echec::Passager(m)
+            } else {
+                Echec::Definitif(m)
+            }
+        })?;
+
+        // 200 au lieu de 206 : le serveur ignore la reprise et renvoie tout. Repartir de zero,
+        // sinon le debut du fichier serait ecrit deux fois.
+        let reprise = reponse.status() == 206;
+        if !reprise {
+            deja = 0;
+        }
+        let mut sortie = OpenOptions::new()
+            .create(true)
+            .write(true)
+            .append(reprise)
+            .truncate(!reprise)
+            .open(temporaire)
+            .map_err(|e| Echec::Definitif(format!("Ecriture : {e}")))?;
+
+        let mut lecteur = reponse.into_reader();
+        let mut tampon = vec![0u8; 1 << 16];
+        let mut dernier = Instant::now();
+        loop {
+            if arret.load(Ordering::Relaxed) {
+                return Err(Echec::Definitif("Telechargement interrompu.".into()));
+            }
+            // Une coupure en cours de route est passagere : l'essai suivant reprend ici.
+            let n = lecteur
+                .read(&mut tampon)
+                .map_err(|e| Echec::Passager(format!("Reception : {e}")))?;
+            if n == 0 {
+                break;
+            }
+            sortie
+                .write_all(&tampon[..n])
+                .map_err(|e| Echec::Definitif(format!("Ecriture : {e}")))?;
+            deja += n as u64;
+            if dernier.elapsed() >= Duration::from_millis(100) {
+                progres(Progression {
+                    identifiant: f.identifiant.into(),
+                    recu: deja,
+                    taille: f.taille,
+                });
+                dernier = Instant::now();
+            }
+        }
+        sortie
+            .flush()
+            .map_err(|e| Echec::Definitif(format!("Ecriture : {e}")))?;
+        // Flux termine trop tot (connexion fermee proprement) : passager, on reprend.
+        if deja < f.taille {
+            return Err(Echec::Passager(format!(
+                "{} : flux termine a {deja} octets sur {}",
+                f.fichier, f.taille
+            )));
+        }
+    }
     Ok(())
 }
 
@@ -281,6 +359,66 @@ mod tests {
                 .url()
                 .contains(&format!("/resolve/{REVISION}/"))
         );
+    }
+
+    fn compter(
+        reponses: Vec<Result<(), Echec>>,
+        arret: &AtomicBool,
+    ) -> (Result<(), String>, usize) {
+        let mut file = reponses.into_iter();
+        let mut appels = 0;
+        let r = avec_reprises(
+            || {
+                appels += 1;
+                file.next().unwrap_or(Ok(()))
+            },
+            arret,
+            Duration::ZERO,
+        );
+        (r, appels)
+    }
+
+    #[test]
+    fn un_echec_passager_est_retente_puis_reussit() {
+        let arret = AtomicBool::new(false);
+        let (r, appels) = compter(
+            vec![
+                Err(Echec::Passager("dns".into())),
+                Err(Echec::Passager("coupure".into())),
+                Ok(()),
+            ],
+            &arret,
+        );
+        assert!(r.is_ok());
+        assert_eq!(appels, 3);
+    }
+
+    #[test]
+    fn un_echec_definitif_n_est_pas_retente() {
+        let arret = AtomicBool::new(false);
+        let (r, appels) = compter(vec![Err(Echec::Definitif("disque plein".into()))], &arret);
+        assert_eq!(r.unwrap_err(), "disque plein");
+        assert_eq!(appels, 1);
+    }
+
+    #[test]
+    fn les_reprises_sont_bornees_a_cinq_essais() {
+        let arret = AtomicBool::new(false);
+        let echecs = (0..10).map(|i| Err(Echec::Passager(format!("e{i}")))).collect();
+        let (r, appels) = compter(echecs, &arret);
+        assert_eq!(appels, 5);
+        assert_eq!(r.unwrap_err(), "e4");
+    }
+
+    #[test]
+    fn l_arret_demande_coupe_l_attente() {
+        let arret = AtomicBool::new(true);
+        let r = avec_reprises(
+            || Err(Echec::Passager("dns".into())),
+            &arret,
+            Duration::from_secs(3600),
+        );
+        assert_eq!(r.unwrap_err(), "Telechargement interrompu.");
     }
 
     /// Telechargement REEL (6 Go) dans le dossier de l'application, par le code de l'application.

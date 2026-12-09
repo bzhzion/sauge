@@ -92,6 +92,9 @@ versions par tags `vX.Y.Z`.
 
 ### Corrigé
 
+- Une seule erreur réseau passagère (DNS qui ne répond pas, coupure, 429 ou 5xx) faisait
+  échouer le téléchargement du modèle. Il reprend désormais depuis le fichier partiel, jusqu'à
+  5 essais avec une attente qui double.
 - Pendant la mise en route, le texte des conditions s'affichait dans une colonne étroite à
   gauche : le menu masqué laissait le contenu dans la colonne qui lui est réservée.
 - Le repère d'urgence laissait passer un désespoir dit sans « mourir » ni « suicide » (« la
