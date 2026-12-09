@@ -65,6 +65,9 @@ body { margin: 0; min-height: 100vh; display: flex; flex-direction: column; }
 /* Barre latérale du foyer, puis contenu. Sous 50rem, la barre passe au-dessus. */
 .cadre { flex: 1; display: grid; grid-template-columns: 15rem 1fr; gap: 1.5rem; padding: 0 1.5rem; }
 @media (max-width: 50rem) { .cadre { grid-template-columns: 1fr; } }
+/* Menu masqué (mise en route) : le contenu prend toute la largeur, sinon il tombe dans la
+   colonne de 15rem du menu. */
+.navigation[hidden] + .contenu { grid-column: 1 / -1; }
 .navigation { padding: 1rem 0; }
 .navigation ul { list-style: none; padding: 0; margin: 0 0 1rem; display: grid; gap: 0.25rem; }
 .titre-nav { font-size: 0.875rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--encre-douce); margin: 1rem 0 0.5rem; }

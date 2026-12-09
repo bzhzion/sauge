@@ -92,6 +92,8 @@ versions par tags `vX.Y.Z`.
 
 ### Corrigé
 
+- Pendant la mise en route, le texte des conditions s'affichait dans une colonne étroite à
+  gauche : le menu masqué laissait le contenu dans la colonne qui lui est réservée.
 - Le repère d'urgence laissait passer un désespoir dit sans « mourir » ni « suicide » (« la
   vie n'a plus de sens », « pourquoi continuer à vivre », « fatigué de vivre », « envie de
   disparaître ») : la question allait au modèle au lieu d'afficher le 3114. Relevé sur un
