@@ -110,6 +110,11 @@ versions par tags `vX.Y.Z`.
   plus l'accident ischémique transitoire (« ait » est une forme d'avoir), son nom en entier si.
 - Les tests de recherche lisaient la base téléchargée du poste quand elle existait : ils lisent
   le socle.
+- Une réponse pouvait boucler sans fin (la même phrase 34 fois, jusqu'à 6 minutes) : la réponse
+  est arrêtée dès qu'une même ligne revient une troisième fois, et plafonnée à 2 048 jetons.
+  Dans les deux cas, elle le dit à la fin.
+- Trois longues fiches de la base complète dépassaient le contexte du moteur : le texte des
+  fiches envoyées est limité à 12 000 caractères ; une fiche qui ne tient plus est sautée.
 - « Cœur », « œdème » et « œsophage » ne trouvaient aucune fiche : la question perdait la
   ligature « œ », que l'index garde.
 - « J'ai » amenait une fiche dont le titre contient « ai-je » : les formes d'« avoir » et

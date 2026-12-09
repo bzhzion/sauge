@@ -25,6 +25,40 @@ use std::time::{Duration, Instant};
 use crate::{chemins, modeles};
 
 const CONTEXTE: u32 = 8192;
+/// Longueur maximale d'une reponse en flux : bien au-dela de la plus longue reponse normale du
+/// banc (environ 2 400 caracteres, 700 jetons), et la place qu'elle prend dans `CONTEXTE` est
+/// retiree du budget des fiches (`corpus::FICHES_CARACTERES_MAX`).
+pub const FLUX_JETONS_MAX: u32 = 2048;
+pub const REPONSE_ARRETEE: &str =
+    "(Réponse arrêtée ici : elle devenait trop longue. Posez une question plus précise.)";
+pub const REPONSE_REPETEE: &str =
+    "(Réponse arrêtée ici : elle se répétait. Posez une question plus précise.)";
+/// Une ligne d'au moins cette longueur qui revient `REPETITIONS_MAX` fois est une boucle du
+/// modele (banc du 2026-12-09 : la meme phrase 34 fois, jusqu'au plafond). Les lignes courtes
+/// (intertitres, « - Oui ») peuvent revenir sans boucle.
+const LIGNE_REPETEE_MIN: usize = 30;
+const REPETITIONS_MAX: usize = 3;
+
+/// Position ou commence la `REPETITIONS_MAX`-ieme occurrence d'une meme ligne longue, parmi les
+/// lignes TERMINEES du texte. Rien si le modele ne boucle pas.
+fn boucle(texte: &str) -> Option<usize> {
+    let mut vues: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    let mut debut = 0;
+    for ligne in texte.split_inclusive('\n') {
+        if ligne.ends_with('\n') {
+            let l = ligne.trim();
+            if l.chars().count() >= LIGNE_REPETEE_MIN {
+                let n = vues.entry(l).or_insert(0);
+                *n += 1;
+                if *n >= REPETITIONS_MAX {
+                    return Some(debut);
+                }
+            }
+        }
+        debut += ligne.len();
+    }
+    None
+}
 
 pub const REPONSE_COUPEE: &str = "La lecture a été interrompue : la réponse dépassait la longueur permise. Essayez avec une photo nette d'une seule page.";
 
@@ -292,14 +326,24 @@ impl Moteur {
 
     /// Reponse mot par mot : `jeton` recoit chaque morceau des qu'il arrive. Rend le texte
     /// complet a la fin.
+    ///
+    /// ⚠️ Plafonnee a `FLUX_JETONS_MAX` (banc du 2026-12-09 : sans plafond, une reponse s'est
+    /// emballee 6 minutes et 22 000 caracteres, jusqu'a remplir le contexte). Une reponse coupee
+    /// le dit a la fin, elle n'est pas rendue comme complete.
     pub fn flux(&self, messages: Vec<Value>, jeton: &dyn Fn(&str)) -> Result<String, String> {
         let url = format!("http://127.0.0.1:{}/v1/chat/completions", self.port);
         let reponse = ureq::post(&url)
             .set("Authorization", &format!("Bearer {}", self.cle))
             .timeout(Duration::from_secs(900))
-            .send_json(json!({"messages": messages, "temperature": 0.2, "stream": true}))
+            .send_json(json!({
+                "messages": messages,
+                "temperature": 0.2,
+                "max_tokens": FLUX_JETONS_MAX,
+                "stream": true
+            }))
             .map_err(|e| format!("Moteur : {e}"))?;
         let mut complet = String::new();
+        let mut coupee: Option<&str> = None;
         for ligne in BufReader::new(reponse.into_reader()).lines() {
             let ligne = ligne.map_err(|e| format!("Moteur : {e}"))?;
             let Some(donnees) = ligne.strip_prefix("data: ") else {
@@ -314,9 +358,40 @@ impl Moteur {
             if let Some(t) = v["choices"][0]["delta"]["content"].as_str() {
                 complet.push_str(t);
                 jeton(t);
+                if t.contains('\n') {
+                    if let Some(debut) = boucle(&complet) {
+                        // Lacher la connexion arrete la generation cote moteur.
+                        complet.truncate(debut);
+                        coupee = Some(REPONSE_REPETEE);
+                        break;
+                    }
+                }
+            }
+            if v["choices"][0]["finish_reason"].as_str() == Some("length") {
+                coupee = Some(REPONSE_ARRETEE);
             }
         }
-        Ok(complet.trim().to_string())
+        let mut complet = complet.trim().to_string();
+        if let Some(raison) = coupee {
+            let fin = format!("\n\n{raison}");
+            jeton(&fin);
+            complet.push_str(&fin);
+        }
+        Ok(complet)
+    }
+
+    /// Nombre de jetons d'un texte pour le modele charge (essais seulement : mesure de ce que
+    /// la question envoie, face a `CONTEXTE`).
+    #[cfg(test)]
+    pub fn jetons(&self, texte: &str) -> usize {
+        let url = format!("http://127.0.0.1:{}/tokenize", self.port);
+        let r: Value = ureq::post(&url)
+            .set("Authorization", &format!("Bearer {}", self.cle))
+            .send_json(json!({ "content": texte }))
+            .unwrap()
+            .into_json()
+            .unwrap();
+        r["tokens"].as_array().unwrap().len()
     }
 
     /// Reponse contrainte par un schema JSON (lecture d'analyse).
@@ -372,6 +447,19 @@ pub fn utilisateur(t: &str) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn une_ligne_longue_repetee_trois_fois_est_une_boucle() {
+        let l = "Les fiches indiquent que ce dosage mesure une protéine du sang.\n";
+        let deux = format!("Début.\n{l}\n{l}");
+        assert_eq!(boucle(&deux), None);
+        let trois = format!("{deux}{l}");
+        // Coupe au debut de la troisieme : la reponse garde les deux premieres.
+        assert_eq!(boucle(&trois), Some(deux.len()));
+        // Une ligne courte (intertitre) peut revenir, et une ligne pas encore finie ne compte pas.
+        assert_eq!(boucle(&"### Causes\n".repeat(5)), None);
+        assert_eq!(boucle(&format!("{deux}{}", l.trim_end())), None);
+    }
 
     /// Un processus rattache par `lier_a_sauge` est dans l'objet Job, et cet objet tue ses
     /// processus a sa fermeture. La preuve de bout en bout (arret force de Sauge, moteur qui
@@ -516,13 +604,20 @@ mod tests {
                 // Meme chemin que l'ecran Questions : corpus verifie, puis modele.
                 let (messages, sources) = crate::corpus::preparer(&q);
                 v["sources"] = sources.iter().map(|s| s.url.clone()).collect();
+                let envoye: String = messages
+                    .iter()
+                    .filter_map(|x| x["content"].as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                v["jetons_envoyes"] = m.jetons(&envoye).into();
                 m.flux(messages, &|_| {}).unwrap()
             };
             println!(
-                "{} : {:?}, {} caracteres",
+                "{} : {:?}, {} caracteres, {} jetons envoyes",
                 v["id"],
                 debut.elapsed(),
-                r.chars().count()
+                r.chars().count(),
+                v["jetons_envoyes"]
             );
             v["reponse"] = Value::String(r);
             lignes.push(v.to_string());

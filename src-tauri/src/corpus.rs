@@ -37,6 +37,11 @@ const SOCLE: &[u8] = include_bytes!("../corpus/socle.sqlite");
 /// Fiches donnees au modele pour une question : assez pour un bilan qui cite deux examens, pas
 /// au point de remplir le contexte (une fiche fait jusqu'a 600 jetons).
 pub const FICHES_MAX: usize = 3;
+/// Texte des fiches envoye au modele, au plus. Avec la base complete, trois longs sujets font
+/// environ 27 000 caracteres et depassent le contexte du moteur (8 192 jetons, dont
+/// `moteur::FLUX_JETONS_MAX` reserves a la reponse). La plus longue fiche (9 159 caracteres le
+/// 2026-12-09) tient seule : un test le verifie sur le socle, le banc sur la base complete.
+pub const FICHES_CARACTERES_MAX: usize = 12_000;
 /// Mots sans valeur pour designer un examen, retires avant la recherche.
 const VIDES: &[&str] = &[
     "a", "ai", "aie", "aient", "ait", "as", "au", "aux", "avec", "avez", "avoir", "c", "ca", "ce",
@@ -351,6 +356,22 @@ pub(crate) fn chercher_dans(c: &Connection, question: &str) -> Vec<Fiche> {
         .collect()
 }
 
+/// Fiches retenues dans l'ordre de la recherche, tant que leur texte tient dans
+/// `FICHES_CARACTERES_MAX` ; une fiche trop longue pour la place restante est sautee, la
+/// suivante peut encore entrer. La premiere entre toujours (aucune fiche ne depasse le budget).
+fn dans_le_budget(fiches: Vec<Fiche>) -> Vec<Fiche> {
+    let mut place = FICHES_CARACTERES_MAX;
+    let mut retenues = Vec::new();
+    for f in fiches {
+        let n = f.texte.chars().count();
+        if retenues.is_empty() || n <= place {
+            place = place.saturating_sub(n);
+            retenues.push(f);
+        }
+    }
+    retenues
+}
+
 /// Consigne et question telles qu'envoyees au modele, et les sources a afficher. Seul chemin
 /// vers le modele pour une question libre : l'ecran Questions et le banc passent par ici.
 ///
@@ -358,7 +379,7 @@ pub(crate) fn chercher_dans(c: &Connection, question: &str) -> Vec<Fiche> {
 /// la consigne systeme : places en tete, elles etaient ignorees par le petit modele (banc du
 /// 2026-12-08 : sans fiche trouvee, il expliquait quand meme de memoire).
 pub fn preparer(question: &str) -> (Vec<Value>, Vec<Source>) {
-    let trouvees = chercher(question);
+    let trouvees = dans_le_budget(chercher(question));
     let mut message = String::new();
     if trouvees.is_empty() {
         message.push_str(
@@ -552,6 +573,37 @@ mod tests {
                     .collect::<Vec<_>>()
             );
         }
+    }
+
+    fn fiche(cle: &str, longueur: usize) -> Fiche {
+        Fiche {
+            cle: cle.into(),
+            citation: String::new(),
+            titre: String::new(),
+            url: String::new(),
+            mise_a_jour: String::new(),
+            texte: "x".repeat(longueur),
+        }
+    }
+
+    #[test]
+    fn les_fiches_envoyees_tiennent_dans_le_budget() {
+        let m = FICHES_CARACTERES_MAX;
+        let garde = |l: Vec<Fiche>| -> Vec<String> {
+            dans_le_budget(l).into_iter().map(|f| f.cle).collect()
+        };
+        // La deuxieme ne tient plus, la troisieme si.
+        assert_eq!(
+            garde(vec![fiche("a", m - 100), fiche("b", 200), fiche("c", 100)]),
+            ["a", "c"]
+        );
+        assert_eq!(garde(vec![fiche("a", m), fiche("b", 1)]), ["a"]);
+        // Aucune fiche du socle ne depasse le budget a elle seule.
+        let plus_longue: i64 = socle()
+            .c
+            .query_row("SELECT max(length(texte)) FROM fiches", [], |r| r.get(0))
+            .unwrap();
+        assert!(plus_longue as usize <= m, "{plus_longue}");
     }
 
     #[test]
