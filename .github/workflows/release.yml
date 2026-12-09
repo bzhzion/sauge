@@ -166,7 +166,11 @@ jobs:
           [ "$(echo "$appimage" | grep -c .)" = 1 ] || { echo "::error::une AppImage attendue : $appimage"; exit 1; }
           dpkg-deb --info "$deb" | grep -E 'Package|Version|Depends'
           # Le moteur doit etre DANS le paquet : sans lui, Sauge s'installe et ne repond jamais.
-          dpkg-deb --contents "$deb" | grep -q 'moteur/llama-server' \
+          # ⚠️ Contenu lu d'abord : `dpkg-deb | grep -q` sous `pipefail` echoue quand grep
+          # trouve (il s'arrete, dpkg-deb recoit SIGPIPE).
+          contenu=$(dpkg-deb --contents "$deb")
+          grep -m5 'moteur/' <<< "$contenu" || true
+          grep -q 'moteur/llama-server' <<< "$contenu" \
             || { echo "::error::moteur absent du .deb"; exit 1; }
           if [ "$GITHUB_REF_TYPE" = tag ]; then
             version="${GITHUB_REF_NAME#v}"
