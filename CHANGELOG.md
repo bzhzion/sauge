@@ -103,7 +103,13 @@ versions par tags `vX.Y.Z`.
   nomme 15 fiches et était ignoré. Une fiche dont la question donne un nom en entier (titre ou
   nom de recherche) passe désormais en tête, la plus précise d'abord : « diabète » amène
   « Diabète », « cancer du sein » amène « Cancer du sein », « crise cardiaque » l'infarctus.
-  Un mot fréquent ou générique ne cherche toujours pas seul.
+- Un mot isolé de la question amenait une fiche qu'elle ne nommait pas (« in » trouvait
+  « in utero », « do » le dos, une lettre seule l'héroïne). Seules restent les fiches dont la
+  question donne un nom en entier : mieux vaut « pas de fiche » qu'une fiche hors sujet. Une
+  lettre seule ne compte que liée au mot d'avant (« vitamine A »), et le sigle « AIT » ne nomme
+  plus l'accident ischémique transitoire (« ait » est une forme d'avoir), son nom en entier si.
+- Les tests de recherche lisaient la base téléchargée du poste quand elle existait : ils lisent
+  le socle.
 - « Cœur », « œdème » et « œsophage » ne trouvaient aucune fiche : la question perdait la
   ligature « œ », que l'index garde.
 - « J'ai » amenait une fiche dont le titre contient « ai-je » : les formes d'« avoir » et
