@@ -144,6 +144,32 @@ def finir_windows() -> str | None:
     return None
 
 
+def extraire_tar(t: tarfile.TarFile, destination: Path) -> None:
+    """Extraction qui refuse tout chemin sortant de `destination`.
+
+    ⚠️ `extractall(filter="data")` n'existe qu'a partir de Python 3.11.4 : Debian 12 fournit
+    3.11.2, et la preparation Linux y echouait (2026-12-09). Sans le filtre, on verifie chaque
+    entree a la main avant d'extraire.
+    """
+    if hasattr(tarfile, "data_filter"):
+        t.extractall(destination, filter="data")
+        return
+    racine = destination.resolve()
+    for m in t.getmembers():
+        cible = (destination / m.name).resolve()
+        if racine not in cible.parents and cible != racine:
+            raise SystemExit(f"Entree d'archive hors du dossier : {m.name}")
+        if m.issym() or m.islnk():
+            # Un lien symbolique se lit depuis son dossier, un lien physique depuis la racine.
+            base = cible.parent if m.issym() else destination
+            lien = (base / m.linkname).resolve()
+            if racine not in lien.parents:
+                raise SystemExit(f"Lien d'archive hors du dossier : {m.name} -> {m.linkname}")
+        if m.isdev():
+            raise SystemExit(f"Fichier special dans l'archive : {m.name}")
+    t.extractall(destination)
+
+
 def main() -> int:
     cible = plateforme()
     if cible not in ARCHIVES:
@@ -174,7 +200,7 @@ def main() -> int:
             z.extractall(temporaire)
     else:
         with tarfile.open(fileobj=io.BytesIO(donnees), mode="r:gz") as t:
-            t.extractall(temporaire, filter="data")
+            extraire_tar(t, temporaire)
 
     serveur = "llama-server.exe" if cible == "windows" else "llama-server"
     trouves = list(temporaire.rglob(serveur))

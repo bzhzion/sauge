@@ -91,6 +91,8 @@ versions par tags `vX.Y.Z`.
   26 fichiers au lieu de 52, 90 Mo au lieu de 106. Installateur Windows : 19,4 Mio.
 
 ### Corrigé
+- La préparation du moteur Linux échouait sous Debian 12 (Python 3.11.2, sans le filtre
+  d'extraction des archives) : chaque entrée est vérifiée à la main avant d'extraire.
 
 - Le moteur restait en mémoire (environ 6 Go) après la fermeture de Sauge : il est arrêté à la
   sortie, et sous Windows rattaché à un objet Job qui le tue aussi sur un plantage ou un arrêt
