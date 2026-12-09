@@ -1,10 +1,9 @@
 # Chaine de verification, posee AVANT toute fonctionnalite (lecon d'Oyant : brancher clippy en
 # erreurs sur un projet vide coute zero, sur des milliers de lignes ecrites coute une semaine).
 #
-# Runners du parc, pas ceux de GitHub : le depot est prive, chaque minute GitHub serait facturee.
-# Linux seul : le seul Windows du parc en ligne est `office-windows`, poste de travail de painteau,
-# sur lequel une CI ne modifie rien (admin/docs/github-runners.md). Windows se verifie a la main
-# sur `office`.
+# ⛔ Runners GITHUB, jamais ceux du parc : le depot est public, donc une pull request venue d'un
+# fork executerait son code sur la machine. Les runners GitHub sont jetables, et gratuits pour un
+# depot public. Windows est construit et verifie par `release.yml`.
 name: CI
 
 on:
@@ -24,9 +23,7 @@ env:
 jobs:
   linux:
     name: linux
-    # `fugu` (dedie, sudo, Rust, dependances Tauri) : `olivmama94` n'a que 3,8 Gio de RAM, trop
-    # peu pour compiler Tauri, et `monminilab` n'est plus enregistre.
-    runs-on: [self-hosted, Linux, X64, fugu]
+    runs-on: ubuntu-latest
     permissions:
       contents: read
     steps:
@@ -34,8 +31,6 @@ jobs:
         with:
           fetch-depth: 0
 
-      # Attendre le verrou apt : un job annule par `cancel-in-progress` peut laisser son apt-get
-      # tourner sous sudo sur le runner (admin/docs/github-runners.md).
       - name: Dependances systeme de Tauri
         run: |
           sudo apt-get -o DPkg::Lock::Timeout=300 update
@@ -55,10 +50,8 @@ jobs:
         run: python3 scripts/verifier-contrastes.py
 
       # fontTools epingle : une autre version peut arrondir les traces du nom autrement, et le
-      # controle echouerait sans ecart reel. Environnement isole, rien sur le Python du systeme.
-      # ⛔ Dossier NEUF a chaque job : sur `fugu`, ni `/tmp` ni `$RUNNER_TEMP` ne sont vides
-      # entre deux jobs, et `venv` sur le dossier d'un job precedent laissait un environnement
-      # sans pip (2026-12-08).
+      # controle echouerait sans ecart reel. Environnement isole, rien sur le Python du systeme,
+      # dans un dossier neuf (un runner persistant ne vide pas son dossier temporaire).
       - name: Logo (SVG identiques au generateur)
         run: |
           v=$(mktemp -d -p "$RUNNER_TEMP" logo.XXXXXX)

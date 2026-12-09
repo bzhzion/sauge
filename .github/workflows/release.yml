@@ -1,0 +1,327 @@
+# Publication sur tag, conformement a la convention du parc : rien ne se publie sur un push de
+# branche, un tag vX.Y.Z ou un declenchement manuel seulement. Un declenchement manuel construit
+# et depose les artefacts SANS rien publier : c'est ce qui permet d'eprouver la chaine.
+#
+# Runners GitHub : depot public, gratuits et jetables. Jamais un runner du parc ici.
+name: Release
+
+on:
+  push:
+    tags: ["v[0-9]*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+# Deux tags rapproches ne doivent jamais se doubler : une version plus ancienne qui finit en
+# dernier republierait par-dessus la nouvelle. `cancel-in-progress: false` met en file au lieu
+# d'annuler une publication en cours.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  windows:
+    name: windows-x64
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # build.rs derive la version de `git describe` hors CI : historique et tags complets.
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Dependances npm
+        run: npm ci
+
+      # ⛔ Sans cette etape, rien ne compile sur un depot fraichement clone : `src-tauri/moteur/`
+      # et `src-tauri/runtime/` sont ignores par git. Le script telecharge llama.cpp a une
+      # version epinglee, verifie son empreinte, elague, pose le runtime Visual C++ et controle
+      # les tables d'import. Le second controle est relance a part, plutot que cru.
+      - name: Moteur embarque et runtime Visual C++
+        run: |
+          python scripts/preparer-moteur.py windows
+          python scripts/dependances_windows.py src-tauri/moteur
+
+      # ⛔ Tauri ne lit pas build.rs : le nom et la version de l'installateur viennent de
+      # tauri.conf.json, fige a 0.0.0. Sans ce patch, Windows refuserait toute mise a jour (une
+      # version qui n'est pas superieure). Hors tag, le script laisse le manifeste tel quel.
+      - name: Poser la version du tag dans le manifeste
+        run: node scripts/version-depuis-tag.mjs
+
+      # `SAUGE_VERSION` : poser la version salit l'arbre, et `git describe --dirty` donnerait
+      # `0.1.0-dirty`. build.rs lit cette variable en premier.
+      - name: Compiler
+        env:
+          SAUGE_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: npm run tauri build -- --bundles nsis
+
+      # Signature Azure Trusted Signing (compte de l'association). Seul l'installateur est
+      # distribue, c'est lui qui est signe.
+      - name: Signer l'installateur
+        if: github.ref_type == 'tag'
+        uses: azure/artifact-signing-action@v2
+        with:
+          azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
+          endpoint: https://weu.codesigning.azure.net/
+          signing-account-name: breizhzion-signing
+          certificate-profile-name: breizhzion-public
+          files-folder: src-tauri/target/release/bundle/nsis
+          files-folder-filter: exe
+          files-folder-recurse: false
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+
+      # Controle l'ARTEFACT : un seul installateur, qui porte la version du tag dans son nom, et
+      # dont la signature est valide sur un tag.
+      - name: Verifier l'installateur
+        shell: pwsh
+        run: |
+          $setups = @(Get-ChildItem 'src-tauri/target/release/bundle/nsis' -Filter '*-setup.exe')
+          if ($setups.Count -ne 1) { Write-Host "::error::$($setups.Count) installateurs au lieu d'un"; exit 1 }
+          $setup = $setups[0]
+          Write-Host "$($setup.Name) : $([math]::Round($setup.Length / 1MB, 1)) Mo"
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            $version = $env:GITHUB_REF_NAME -replace '^v', ''
+            if ($setup.Name -ne "Sauge_${version}_x64-setup.exe") {
+              Write-Host "::error::$($setup.Name) ne porte pas la version $version"; exit 1
+            }
+            $sig = Get-AuthenticodeSignature $setup.FullName
+            Write-Host "Signature : $($sig.Status), $($sig.SignerCertificate.Subject)"
+            if ($sig.Status -ne 'Valid') { Write-Host "::error::installateur non signe"; exit 1 }
+          }
+          New-Item -ItemType Directory -Force -Path diffusion | Out-Null
+          Copy-Item $setup.FullName "diffusion/$($setup.Name)"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sauge-windows-x64
+          path: diffusion/*
+
+  linux:
+    name: linux-x64
+    runs-on: ubuntu-latest
+    # ⛔ Construit SOUS Debian 12 : un binaire construit sur l'Ubuntu du runner exigerait une
+    # glibc plus recente et refuserait de demarrer sur Debian 12. Meme image que les paquets
+    # eprouves a la main le 2026-12-09 (installes et lances dans un `debian:bookworm` vierge).
+    container: node:22-bookworm
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Dependances systeme de Tauri
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev \
+            libayatana-appindicator3-dev librsvg2-dev libssl-dev patchelf file xdg-utils
+
+      # rust-toolchain.toml choisit la chaine, rustup l'installe au premier appel de cargo.
+      - name: Rust
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+            | sh -s -- -y --profile minimal --default-toolchain none
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      # Le depot est monte par un autre utilisateur que root dans le conteneur : sans cette
+      # ligne, `git describe` refuse le depot et build.rs perd la version.
+      - name: Git
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Dependances npm
+        run: npm ci
+
+      - name: Moteur embarque
+        run: python3 scripts/preparer-moteur.py linux
+
+      - name: Poser la version du tag dans le manifeste
+        run: node scripts/version-depuis-tag.mjs
+
+      - name: Compiler
+        env:
+          SAUGE_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: npm run tauri build -- --bundles deb,appimage
+
+      - name: Verifier les paquets
+        run: |
+          set -euo pipefail
+          mkdir -p diffusion
+          deb=$(find src-tauri/target/release/bundle/deb -name '*.deb')
+          appimage=$(find src-tauri/target/release/bundle/appimage -name '*.AppImage')
+          [ "$(echo "$deb" | grep -c .)" = 1 ] || { echo "::error::un .deb attendu : $deb"; exit 1; }
+          [ "$(echo "$appimage" | grep -c .)" = 1 ] || { echo "::error::une AppImage attendue : $appimage"; exit 1; }
+          dpkg-deb --info "$deb" | grep -E 'Package|Version|Depends'
+          # Le moteur doit etre DANS le paquet : sans lui, Sauge s'installe et ne repond jamais.
+          dpkg-deb --contents "$deb" | grep -q 'moteur/llama-server' \
+            || { echo "::error::moteur absent du .deb"; exit 1; }
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            version="${GITHUB_REF_NAME#v}"
+            [ "$(dpkg-deb --field "$deb" Version)" = "$version" ] \
+              || { echo "::error::le .deb ne porte pas la version $version"; exit 1; }
+            case "$(basename "$appimage")" in
+              *"_${version}_"*) ;;
+              *) echo "::error::l'AppImage ne porte pas la version $version"; exit 1 ;;
+            esac
+          fi
+          cp "$deb" "$appimage" diffusion/
+          ls -la diffusion
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sauge-linux-x64
+          path: diffusion/*
+
+  publier:
+    name: Release GitHub
+    needs: [windows, linux]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: diffusion
+          merge-multiple: true
+
+      - name: Publier la release
+        run: |
+          cd diffusion && sha256sum * > SHA256SUMS && cat SHA256SUMS && cd ..
+          gh release create "$GITHUB_REF_NAME" diffusion/* --repo "$GITHUB_REPOSITORY" \
+            --title "Sauge $GITHUB_REF_NAME" --generate-notes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # Depot apt (axolotl) : cle SSH DEDIEE a commande forcee, qui ne peut publier que le paquet
+  # `sauge`. Le workflow partage lit les .deb dans la release, d'ou `needs: publier`.
+  apt:
+    name: Depot apt
+    needs: publier
+    if: github.ref_type == 'tag'
+    uses: bzhzion/workflows-public/.github/workflows/publish-apt.yml@main
+    with:
+      tag: ${{ github.ref_name }}
+    secrets: inherit
+
+  # Telechargement public (R2, dl.breizhzion.com/sauge/). Trois formes d'URL :
+  # - le NOM FIXE, ecrase a chaque version, que vise un lien de site ;
+  # - la COPIE VERSIONNEE de l'installateur Windows, jamais ecrasee, qu'un gestionnaire de
+  #   paquets epingle par son empreinte (ecraser le nom fixe casserait winget a la version
+  #   suivante, pas a celle-ci) ;
+  # - `latest.json`, pour qu'un site affiche la version sans etre redeploye.
+  # Linux n'a qu'un nom fixe : le depot apt garde deja chaque version et son empreinte.
+  #
+  # `aws s3` et pas wrangler : un jeton R2 limite a un bucket ne vaut que pour l'API S3. Ecrit en
+  # bash : en pwsh, le code d'echec d'un `aws` attendu survit et fait echouer l'etape.
+  diffusion:
+    name: Telechargement public
+    needs: [windows, linux]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    env:
+      AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      AWS_DEFAULT_REGION: auto
+      # Sans ces deux variables, une AWS CLI recente calcule un CRC32 que R2 refuse.
+      AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+      AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+      DEPOT: s3://breizhzion-releases/sauge
+      BASE: https://dl.breizhzion.com/sauge
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: diffusion
+          merge-multiple: true
+
+      - name: Envoyer les installateurs
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          r2="https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
+          setup=$(find diffusion -name '*-setup.exe' | head -1)
+          deb=$(find diffusion -name '*.deb' | head -1)
+          appimage=$(find diffusion -name '*.AppImage' | head -1)
+          for f in "$setup" "$deb" "$appimage"; do
+            [ -n "$f" ] || { echo "::error::un artefact attendu manque"; exit 1; }
+          done
+          for nom in "Sauge-Setup-x64.exe" "Sauge-Setup-x64-$version.exe"; do
+            aws s3 cp "$setup" "$DEPOT/$nom" --endpoint-url "$r2" \
+              --content-type application/octet-stream
+          done
+          aws s3 cp "$deb" "$DEPOT/Sauge-Linux-x64.deb" --endpoint-url "$r2" \
+            --content-type application/vnd.debian.binary-package
+          aws s3 cp "$appimage" "$DEPOT/Sauge-Linux-x64.AppImage" --endpoint-url "$r2" \
+            --content-type application/octet-stream
+
+      - name: Lire le manifeste existant
+        run: |
+          set -uo pipefail
+          r2="https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
+          # Le `||` traite la PREMIERE publication : le manifeste n'existe pas encore.
+          aws s3 cp "$DEPOT/latest.json" _ancien.json --endpoint-url "$r2" 2>/dev/null \
+            || echo '{}' > _ancien.json
+          cat _ancien.json
+
+      - name: Construire le manifeste
+        shell: python
+        run: |
+          import json, os
+
+          base = os.environ["BASE"]
+          tag = os.environ["GITHUB_REF_NAME"]
+          version = tag.removeprefix("v")
+          try:
+              with open("_ancien.json") as f:
+                  existant = json.load(f)
+          except Exception:
+              existant = {}
+          fichiers = existant.get("files", {})
+          fichiers["windows_x64"] = {
+              "url": f"{base}/Sauge-Setup-x64.exe",
+              "versioned_url": f"{base}/Sauge-Setup-x64-{version}.exe",
+              "version": version,
+          }
+          fichiers["linux_x64"] = {"url": f"{base}/Sauge-Linux-x64.deb", "version": version}
+          fichiers["linux_x64_appimage"] = {
+              "url": f"{base}/Sauge-Linux-x64.AppImage",
+              "version": version,
+          }
+          manifeste = {"version": version, "tag": tag, "files": fichiers}
+          with open("latest.json", "w", newline="") as f:
+              json.dump(manifeste, f, indent=2)
+              f.write("\n")
+          print(json.dumps(manifeste, indent=2))
+
+      - name: Envoyer le manifeste
+        run: |
+          set -euo pipefail
+          r2="https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
+          aws s3 cp latest.json "$DEPOT/latest.json" --endpoint-url "$r2" \
+            --content-type application/json
+
+      # ⛔ Un envoi reussi ne prouve pas ce que recoivent les visiteurs : relire chaque URL
+      # publique et comparer son CONTENU a l'artefact (empreinte), cache contourne.
+      - name: Verifier en HTTP public
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          verifier() {
+            attendu=$(sha256sum "$1" | cut -d' ' -f1)
+            obtenu=$(curl -fsSL -A "sauge-release" "$2?v=$GITHUB_RUN_ID" | sha256sum | cut -d' ' -f1)
+            echo "$2 : $obtenu"
+            [ "$attendu" = "$obtenu" ] || { echo "::error::$2 ne correspond pas a l'artefact"; exit 1; }
+          }
+          verifier "$(find diffusion -name '*-setup.exe')" "$BASE/Sauge-Setup-x64.exe"
+          verifier "$(find diffusion -name '*-setup.exe')" "$BASE/Sauge-Setup-x64-$version.exe"
+          verifier "$(find diffusion -name '*.deb')" "$BASE/Sauge-Linux-x64.deb"
+          verifier "$(find diffusion -name '*.AppImage')" "$BASE/Sauge-Linux-x64.AppImage"
+          curl -fsSL "$BASE/latest.json?v=$GITHUB_RUN_ID" | grep -q "\"version\": \"$version\"" \
+            || { echo "::error::latest.json ne porte pas $version"; exit 1; }

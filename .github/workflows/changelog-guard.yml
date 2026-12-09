@@ -18,8 +18,9 @@ on:
 jobs:
   guard:
     name: Changelog a jour au tag
-    # Runners du parc : depot prive, minutes GitHub facturees. Aucun outil au-dela de git.
-    runs-on: [self-hosted, Linux, X64]
+    # Runner GitHub : depot public, jamais de runner du parc (code d'un fork). Aucun outil
+    # au-dela de git.
+    runs-on: ubuntu-latest
     permissions:
       contents: read
 
