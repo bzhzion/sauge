@@ -113,6 +113,10 @@ versions par tags `vX.Y.Z`.
 - Une réponse pouvait boucler sans fin (la même phrase 34 fois, jusqu'à 6 minutes) : la réponse
   est arrêtée dès qu'une même ligne revient une troisième fois, et plafonnée à 2 048 jetons.
   Dans les deux cas, elle le dit à la fin.
+- Une valeur donnée en g/L était posée à côté des repères d'une fiche en mg/dL, sans
+  avertissement (un LDL à 2,01 g/L à côté de « moins de 100 : optimal »). Quand la question et
+  les fiches n'emploient pas la même unité, la réponse commence par le dire : les repères ne se
+  comparent pas tels quels, rien n'est converti, un professionnel lit les résultats.
 - Trois longues fiches de la base complète dépassaient le contexte du moteur : le texte des
   fiches envoyées est limité à 12 000 caractères ; une fiche qui ne tient plus est sautée.
 - « Cœur », « œdème » et « œsophage » ne trouvaient aucune fiche : la question perdait la

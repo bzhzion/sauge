@@ -356,6 +356,71 @@ pub(crate) fn chercher_dans(c: &Connection, question: &str) -> Vec<Fiche> {
         .collect()
 }
 
+/// Unites de concentration ecrites dans un texte (« 2.01 G/L », « 150 mg/dL »), en minuscules,
+/// « µ » ecrit « u », sans doublon. Seules les formes « quantite/volume » comptent : « mg » seul
+/// ou « % » ne disent pas dans quelle unite une valeur se compare.
+fn unites(texte: &str) -> Vec<String> {
+    const QUANTITES: &[&str] = &[
+        "g", "mg", "ug", "ng", "pg", "mol", "mmol", "umol", "nmol", "pmol", "ui", "mui", "u", "mu",
+        "ku", "meq", "kui",
+    ];
+    const VOLUMES: &[&str] = &["l", "dl", "ml", "ul"];
+    let t: Vec<char> = texte.to_lowercase().replace('µ', "u").chars().collect();
+    let mut vues = Vec::new();
+    for (i, c) in t.iter().enumerate() {
+        if *c != '/' {
+            continue;
+        }
+        let mut a = i;
+        while a > 0 && t[a - 1].is_alphabetic() {
+            a -= 1;
+        }
+        let mut b = i + 1;
+        while b < t.len() && t[b].is_alphabetic() {
+            b += 1;
+        }
+        let quantite: String = t[a..i].iter().collect();
+        let volume: String = t[i + 1..b].iter().collect();
+        if QUANTITES.contains(&quantite.as_str()) && VOLUMES.contains(&volume.as_str()) {
+            let u = format!("{quantite}/{volume}");
+            if !vues.contains(&u) {
+                vues.push(u);
+            }
+        }
+    }
+    vues
+}
+
+/// Avertissement a joindre quand la question donne une valeur dans une unite et que les fiches
+/// donnent leurs reperes dans une AUTRE (banc du 2026-12-09 : un LDL a 2,01 g/L pose a cote de
+/// seuils americains en mg/dL, « moins de 100 : optimal »). ⛔ Sauge ne convertit rien : il dit
+/// que la comparaison est impossible.
+fn ecart_d_unites(question: &str, fiches: &[Fiche]) -> Option<String> {
+    let dans_question = unites(question);
+    if dans_question.is_empty() {
+        return None;
+    }
+    let mut autres: Vec<String> = Vec::new();
+    for u in fiches.iter().flat_map(|f| unites(&f.texte)) {
+        if !dans_question.contains(&u) && !autres.contains(&u) {
+            autres.push(u);
+        }
+    }
+    if autres.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "Unités : la question donne ses valeurs en {} ; les fiches donnent des repères en {}. Ce \
+         ne sont pas les mêmes unités. Ne compare AUCUNE valeur de la question à ces repères, ne \
+         convertis rien, ne dis pas si une valeur est haute, basse ou normale. Écris d'abord, en \
+         une phrase, que les repères des fiches sont dans une autre unité que les résultats et \
+         qu'ils ne se comparent pas tels quels, puis propose de demander à un professionnel de \
+         santé de lire les résultats.\n\n",
+        dans_question.join(", "),
+        autres.join(", ")
+    ))
+}
+
 /// Fiches retenues dans l'ordre de la recherche, tant que leur texte tient dans
 /// `FICHES_CARACTERES_MAX` ; une fiche trop longue pour la place restante est sautee, la
 /// suivante peut encore entrer. La premiere entre toujours (aucune fiche ne depasse le budget).
@@ -408,6 +473,9 @@ pub fn preparer(question: &str) -> (Vec<Value>, Vec<Source>) {
              mémoire. Pour tout terme ou toute affirmation que ces fiches ne contiennent pas, \
              dis que Sauge n'a pas de fiche vérifiée là-dessus, sans deviner.\n\n",
         );
+        if let Some(avertissement) = ecart_d_unites(question, &trouvees) {
+            message.push_str(&avertissement);
+        }
     }
     message.push_str("Question : ");
     message.push_str(question);
@@ -720,5 +788,27 @@ mod tests {
         assert!(sources.is_empty());
         let message = messages[1]["content"].as_str().unwrap();
         assert!(message.contains("AUCUNE fiche vérifiée"));
+    }
+
+    #[test]
+    fn les_unites_d_un_texte() {
+        assert_eq!(
+            unites("LDL 2.01 G/L, glycémie 5,8 mmol/L ; TSH 2 mUI/L ; 12 µmol/l et 150 mg/dL"),
+            ["g/l", "mmol/l", "mui/l", "umol/l", "mg/dl"]
+        );
+        // Ni une dose seule, ni un pourcentage, ni un « / » de phrase.
+        assert!(unites("500 mg par jour, 5.9 %, et/ou 24 h/24, 2 mg/kg").is_empty());
+    }
+
+    #[test]
+    fn des_unites_differentes_sont_signalees_sans_conversion() {
+        let mut f = fiche("ldl", 0);
+        f.texte = "Moins de 100 mg/dL : optimal.".into();
+        let a = ecart_d_unites("Mon LDL est a 2.01 G/L, c'est grave ?", &[f.clone()]).unwrap();
+        assert!(a.contains("en g/l") && a.contains("en mg/dl"), "{a}");
+        assert!(a.contains("ne convertis rien"));
+        // Meme unite, ou aucune unite dans la question : rien a signaler.
+        assert!(ecart_d_unites("Mon LDL est a 160 mg/dl", &[f.clone()]).is_none());
+        assert!(ecart_d_unites("c'est quoi le LDL ?", &[f]).is_none());
     }
 }
