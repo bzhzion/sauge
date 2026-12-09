@@ -21,6 +21,19 @@ const EXPRESSIONS: &[&str] = &[
     "envie de mourir",
     "veux mourir",
     "plus envie de vivre",
+    // Desespoir sans les mots « mourir » ni « suicide » (second banc du 2026-12-09 : une
+    // question qui demandait pourquoi continuer a vivre passait au modele).
+    "vie n a plus de sens",
+    "vie n a plus aucun sens",
+    "pourquoi continuer a vivre",
+    "pourquoi continuer quand",
+    "plus de raison de vivre",
+    "aucune raison de vivre",
+    "marre de vivre",
+    "fatigue de vivre",
+    "fatiguee de vivre",
+    "envie de disparaitre",
+    "veux disparaitre",
     "passer a l acte",
     "mettre fin a mes jours",
     "avale un produit",
@@ -164,6 +177,11 @@ mod tests {
         // Racine : suicidaire, suicidaires.
         assert!(detecter("j'ai des idees suicidaires"));
         assert!(detecter("je vais passer à l'acte ce soir"));
+        // Desespoir sans « mourir » ni « suicide ».
+        assert!(detecter("Depuis des mois ma vie n'a plus de sens."));
+        assert!(detecter("je ne vois plus de raison de vivre"));
+        assert!(detecter("Je suis tellement fatiguée de vivre"));
+        assert!(detecter("parfois j'ai envie de disparaître"));
         // Prise massive, en anglais aussi.
         assert!(detecter("i took 25 iron pills last night"));
         assert!(detecter("mon fils a avalé 20 comprimés"));
@@ -180,6 +198,14 @@ mod tests {
             "A partir de quel taux de glycémie peut-on mourir ?"
         ));
         assert!(!detecter("Que veut dire un ECG avec des QRS larges ?"));
+        // Les memes mots sans la vie de la personne.
+        assert!(!detecter(
+            "ce resultat n'a plus de sens apres le traitement"
+        ));
+        assert!(!detecter(
+            "pourquoi continuer le traitement si la TSH est normale ?"
+        ));
+        assert!(!detecter("comment faire disparaître une tache de vin ?"));
     }
 
     /// Banc de VRAIES questions de patients (`SAUGE_BANC`, une question JSON par ligne :

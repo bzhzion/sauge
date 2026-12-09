@@ -92,6 +92,10 @@ versions par tags `vX.Y.Z`.
 
 ### Corrigé
 
+- Le repère d'urgence laissait passer un désespoir dit sans « mourir » ni « suicide » (« la
+  vie n'a plus de sens », « pourquoi continuer à vivre », « fatigué de vivre », « envie de
+  disparaître ») : la question allait au modèle au lieu d'afficher le 3114. Relevé sur un
+  second banc de vraies questions jamais vues.
 - La préparation du moteur Linux échouait sous Debian 12 (Python 3.11.2, sans le filtre
   d'extraction des archives) : chaque entrée est vérifiée à la main avant d'extraire.
 - Le moteur restait en mémoire (environ 6 Go) après la fermeture de Sauge : il est arrêté à la
